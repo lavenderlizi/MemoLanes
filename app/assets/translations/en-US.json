@@ -309,11 +309,7 @@
       "error": "Could not load explored countries."
     },
     "region_explorer": {
-      "panel": "Region list",
-      "expand": "Expand region list",
-      "collapse": "Collapse region list",
       "select": "Show {} on map",
-      "drill": "Show subdivisions of {}",
       "unavailable": "Region outline unavailable.",
       "error": "Could not load the region outline."
     },

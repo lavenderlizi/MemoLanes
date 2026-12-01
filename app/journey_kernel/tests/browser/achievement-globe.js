@@ -1,4 +1,3 @@
-import { LngLatBounds } from "maplibre-gl";
 import { FlutterBridge } from "../../static/flutter-bridge";
 import { createMapControllerFixture, waitForIdle } from "./map-fixture";
 
@@ -100,23 +99,22 @@ export async function checkAchievementGlobe(check) {
       "export restores the viewed globe",
     );
 
-    controller.setRegionPanBounds(new LngLatBounds([74, 18], [135, 54]));
-    map.jumpTo({ center: [-80, 70], zoom: 0 });
-    const constrained = map.getCenter();
-    check(
-      constrained.lng >= 74 &&
-        constrained.lng <= 135 &&
-        constrained.lat <= 54 &&
-        map.getZoom() > 0,
-      "subdivision view stays inside its parent",
-    );
-    controller.setRegionPanBounds(null);
+    window.applyAchievementRegionCommand({
+      document: 41,
+      owner: 1,
+      generation: 1,
+      revision: 1,
+      featureGeoJson: null,
+      bounds: { west: 118, south: 27, east: 123, north: 31 },
+      padding: { top: 0, right: 0, bottom: 60, left: 0 },
+    });
+    await waitForIdle(map);
     map.jumpTo({ center: [-80, 40], zoom: 2 });
     check(
       Math.abs(map.getCenter().lng + 80) < 0.00001,
-      "country cards can cross continents",
+      "a subdivision fit leaves the globe free to pan to another country",
     );
-    return "Achievement globe pair, camera restoration and parent navigation limits";
+    return "Achievement globe pair, camera restoration and cross-country navigation";
   } finally {
     dispose();
     window.EXTERNAL_PARAMS = previous;

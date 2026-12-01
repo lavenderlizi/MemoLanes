@@ -118,10 +118,6 @@ export class MapController {
   private polarGlobeLocked = false;
   private polarCameraTargetLatitude: number | null = null;
   private polarBoundsPadding: PaddingOptions | null = null;
-  private regionLimit: {
-    bounds: maplibregl.LngLatBounds;
-    minZoom: number;
-  } | null = null;
   private webGLContextLost = false;
   private webGLContextLossCount = 0;
   private webGLContextLostAt: number | null = null;
@@ -458,31 +454,6 @@ export class MapController {
     });
   }
 
-  setRegionPanBounds(
-    bounds: maplibregl.LngLatBounds | null,
-    padding?: PaddingOptions,
-  ): void {
-    const previous = this.regionLimit?.bounds;
-    if (
-      (!bounds && !previous) ||
-      (bounds &&
-        previous &&
-        bounds.getWest() === previous.getWest() &&
-        bounds.getEast() === previous.getEast() &&
-        bounds.getSouth() === previous.getSouth() &&
-        bounds.getNorth() === previous.getNorth())
-    )
-      return;
-    const fit = bounds
-      ? (getPolarBoundsCamera(this.map, bounds, { padding }) ??
-        this.map.cameraForBounds(bounds, { padding }))
-      : null;
-    this.regionLimit = bounds
-      ? { bounds, minZoom: fit?.zoom ?? this.map.getMinZoom() }
-      : null;
-    this.applyPolarCameraConstraint();
-  }
-
   /** Prepare the spherical camera before MapLibre computes a destination.
    * Mercator animation helpers clamp polar coordinates during interpolation,
    * even when a custom transform constraint preserves the original target. */
@@ -755,33 +726,14 @@ export class MapController {
   }
 
   private applyPolarCameraConstraint(): void {
-    const limit = this.regionLimit;
-    const polar = this.polarGlobeLocked
-      ? createPolarCameraConstrain(this.map.getMinZoom(), this.map.getMaxZoom())
-      : null;
-    if (!limit) {
-      this.map.setTransformConstrain(polar);
-      return;
-    }
-    // MapLibre's spherical projection ignores setMaxBounds. Constrain the
-    // camera centre in the parent's longitude interval, including wrapped bounds.
-    const bounds = limit.bounds;
-    const west = bounds.getWest(),
-      east =
-        bounds.getEast() < west ? bounds.getEast() + 360 : bounds.getEast();
-    this.map.setTransformConstrain((center, zoom) => {
-      const middle = (west + east) / 2;
-      const lng = center.lng + 360 * Math.round((middle - center.lng) / 360);
-      const position = new maplibregl.LngLat(
-        Math.max(west, Math.min(east, lng)),
-        Math.max(bounds.getSouth(), Math.min(bounds.getNorth(), center.lat)),
-      );
-      const level = Math.max(
-        limit.minZoom,
-        Math.min(this.map.getMaxZoom(), zoom),
-      );
-      return polar ? polar(position, level) : { center: position, zoom: level };
-    });
+    this.map.setTransformConstrain(
+      this.polarGlobeLocked
+        ? createPolarCameraConstrain(
+            this.map.getMinZoom(),
+            this.map.getMaxZoom(),
+          )
+        : null,
+    );
   }
 
   /**

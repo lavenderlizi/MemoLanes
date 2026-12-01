@@ -1,10 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:pointer_interceptor/pointer_interceptor.dart';
-
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/achievement/achievement_region_area_list_page.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
 import 'package:memolanes/body/achievement/cards/achievement_region_card.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
@@ -13,19 +10,13 @@ import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/component/capsule_style_bar_content.dart';
 import 'package:memolanes/common/component/capsule_style_overlay_app_bar.dart';
+import 'package:memolanes/common/component/map_controls/map_copyright_button.dart';
 import 'package:memolanes/common/component/map_controls/screenshot_button.dart';
+import 'package:memolanes/common/component/shared_map_host.dart';
 import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/src/rust/api/achievement.dart' show GeoEntityId;
 import 'package:memolanes/theme/app_colors.dart';
-
-typedef AchievementRegionMapState = ({
-  String? featureGeojson,
-  MapBounds? flyToBounds,
-  MapView? flyToView,
-  MapBounds? panBounds,
-  EdgeInsets boundsPadding,
-  int cameraRevision,
-});
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 class AchievementRegionExplorer extends StatefulWidget {
   const AchievementRegionExplorer({
@@ -34,14 +25,14 @@ class AchievementRegionExplorer extends StatefulWidget {
     this.initialCountry,
     required this.readMap,
     required this.mapBuilder,
-    this.controlsBuilder,
+    this.attribution,
     required this.onClose,
   });
 
   final VoidCallback onClose;
   final GeoEntityId? initialCountry;
   final BaseMapWebviewState? Function() readMap;
-  final Widget Function(BuildContext, Rect)? controlsBuilder;
+  final Widget? attribution;
   final AchievementRegionExplorerController Function()? createController;
   final Widget Function(BuildContext, AchievementRegionMapState) mapBuilder;
 
@@ -124,7 +115,7 @@ class AchievementRegionExplorerState extends State<AchievementRegionExplorer> {
         (id == _controller.parent ? _controller.parentEntity : null);
     final info = entity == null
         ? null
-        : AchievementRegionAreaListItem.fromEntity(
+        : RegionAreaSummary.fromEntity(
             entity,
             worldview.id,
             showFlag: false,
@@ -193,20 +184,23 @@ class AchievementRegionExplorerState extends State<AchievementRegionExplorer> {
               width,
               height,
             );
+            const buttonSize = MapCopyrightButton.buttonSize;
+            final mapHeight = occupied.top - area.top;
             return Stack(
               children: [
                 Positioned.fill(child: _buildMap(context, layout, occupied)),
-                if (widget.controlsBuilder case final controls?)
-                  Positioned.fill(
-                    child: controls(
-                      context,
-                      Rect.fromLTRB(
-                        area.left,
-                        area.top,
-                        area.right,
-                        occupied.top,
-                      ),
-                    ),
+                if (widget.attribution case final button?
+                    when area.width >= buttonSize && mapHeight >= buttonSize)
+                  Positioned(
+                    left:
+                        area.right -
+                        buttonSize -
+                        math.min(12, (area.width - buttonSize) / 2),
+                    top:
+                        occupied.top -
+                        buttonSize -
+                        math.min(12, (mapHeight - buttonSize) / 2),
+                    child: PointerInterceptor(child: button),
                   ),
                 AnimatedPositioned.fromRect(
                   rect: occupied,
@@ -240,8 +234,6 @@ class AchievementRegionExplorerState extends State<AchievementRegionExplorer> {
     final map = (
       featureGeojson: outline?.featureGeojson,
       flyToBounds: outline?.bounds,
-      // Fit the selection while leaving the whole globe available for the next tap.
-      panBounds: null,
       flyToView:
           widget.initialCountry != null &&
               _controller.selectedId == null &&

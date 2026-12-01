@@ -49,7 +49,6 @@ class BaseMapWebview extends StatefulWidget {
   final MapBounds? flyToBounds;
   final MapView? flyToView;
   final bool frameGlobe;
-  final MapBounds? panBounds;
 
   /// Captured home camera for an atomic shared-map return, not an ordinary fit.
   final MapView? returnMapView;
@@ -85,7 +84,6 @@ class BaseMapWebview extends StatefulWidget {
     this.flyToBounds,
     this.flyToView,
     this.frameGlobe = false,
-    this.panBounds,
     this.returnMapView,
     this.onMapReturnCompleted,
     this.cameraRevision,
@@ -121,8 +119,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   AppLayout? _mapLayout;
   // A document reload restores the drawing without refitting an acknowledged camera.
   int? _confirmedCameraRevision;
-  ({int owner, int revision, String? feature, MapBounds? panBounds})?
-  _requestedAchievementTarget;
+  ({int owner, int revision, String? feature})? _requestedAchievementTarget;
   int _mapDocument = 0;
   int _achievementCommandGeneration = 0;
   int _requestedCameraOwner = 0;
@@ -168,8 +165,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   // Usage: flutter run --dart-define=DEV_SERVER=http://ip:port
   static const _devServer = String.fromEnvironment('DEV_SERVER');
 
-  // It is rough because we don't update it frequently.
-  MapView? _currentRoughMapView;
+  // The last throttled camera update, scoped to the tab that supplied it.
+  late ({int owner, MapView? view}) _lastMapView;
 
   Future<void> runJavaScript(String javaScript) async {
     await _webViewController?.evaluateJavascript(source: javaScript);
@@ -234,28 +231,31 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
   }
 
-  /// Read the live camera before opening a journey, including recent gestures
-  /// that have not reached the throttled map-view callback yet.
+  /// Read a live camera before navigation, including gestures since the last push.
   Future<MapView?> getCurrentMapView() async {
     if (_awaitingReturn) return _pendingReturnView;
     final controller = _webViewController;
-    if (controller == null || !_readyForDisplay) return _currentRoughMapView;
+    final document = _mapDocument;
+    final owner = widget.cameraOwner;
+    bool isCurrent() =>
+        mounted && document == _mapDocument && owner == widget.cameraOwner;
+    MapView? fallback() =>
+        _lastMapView.owner == owner ? _lastMapView.view : null;
+    if (controller == null || !_readyForDisplay) return fallback();
     try {
       final result = await controller.evaluateJavascript(
         source: 'getCurrentMapView()',
       );
-      final view = jsonDecode(result as String);
-      return (
-        lng: (view['lng'] as num).toDouble(),
-        lat: (view['lat'] as num).toDouble(),
-        zoom: (view['zoom'] as num).toDouble(),
-      );
+      if (!isCurrent()) return null;
+      if (_awaitingReturn) return _pendingReturnView;
+      return _decodeCurrentMapView(result as String) ?? fallback();
     } catch (error, stackTrace) {
+      if (!isCurrent()) return null;
       log.error(
         '[base_map_webview] Reading map view failed: $error',
         stackTrace,
       );
-      return _currentRoughMapView;
+      return _awaitingReturn ? _pendingReturnView : fallback();
     }
   }
 
@@ -327,7 +327,6 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     if (_usesExplicitCamera) {
       if (oldWidget.cameraOwner != widget.cameraOwner ||
           oldWidget.cameraRevision != widget.cameraRevision ||
-          oldWidget.panBounds != widget.panBounds ||
           oldWidget.achievementRegionGeoJson !=
               widget.achievementRegionGeoJson) {
         _scheduleMapSync();
@@ -472,7 +471,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       _awaitingReturn = false;
       _pendingReturnView = null;
       if (home != null) {
-        _currentRoughMapView = home;
+        _lastMapView = (owner: owner, view: home);
         widget.onRoughMapViewUpdate?.call(home);
       }
       widget.onMapReturnCompleted?.call();
@@ -488,7 +487,6 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
         owner: widget.cameraOwner,
         revision: revision,
         feature: widget.achievementRegionGeoJson,
-        panBounds: widget.panBounds,
       );
       if (target == _requestedAchievementTarget) return;
       _requestedAchievementTarget = target;
@@ -509,13 +507,6 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
         'generation': generation,
         'revision': revision,
         'featureGeoJson': target.feature,
-        if (target.panBounds case final limit?)
-          'panBounds': {
-            'west': limit.west,
-            'east': limit.east,
-            'south': limit.south,
-            'north': limit.north,
-          },
         if (widget.frameGlobe) 'frameGlobe': true,
         'bounds': boundsParams,
         'padding': paddingParams,
@@ -600,7 +591,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     super.initState();
     _gpsManager = Provider.of<GpsManager>(context, listen: false);
     _gpsManager.addListener(_updateLocationMarker);
-    _currentRoughMapView = widget.initialMapView;
+    _lastMapView = (owner: widget.cameraOwner, view: widget.initialMapView);
     _styleStore.addListener(_scheduleMapAppearanceSync);
   }
 
@@ -844,7 +835,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     final controller = _webViewController;
     if (controller == null) return;
 
-    final mapView = _awaitingReturn ? _pendingReturnView : _currentRoughMapView;
+    final mapView = _awaitingReturn ? _pendingReturnView : _lastMapView.view;
     final lngParam = mapView?.lng.toString() ?? 'null';
     final latParam = mapView?.lat.toString() ?? 'null';
     final zoomParam = mapView?.zoom.toString() ?? 'null';
@@ -935,12 +926,16 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   Future<void> _syncMapAppearance() async {
     final appearance = jsonEncode(_mapAppearance());
     if (appearance == _requestedMapAppearance) return;
+    final document = _mapDocument;
     _requestedMapAppearance = appearance;
     try {
       await runJavaScript(
-        'window.applyMapAppearance?.($_mapDocument, $appearance);',
+        'window.applyMapAppearance?.($document, $appearance);',
       );
     } catch (error, stackTrace) {
+      if (_mapDocument == document && _requestedMapAppearance == appearance) {
+        _requestedMapAppearance = null;
+      }
       log.error(
         '[base_map_webview] Updating map appearance failed: $error',
         stackTrace,
@@ -948,29 +943,27 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
   }
 
+  MapView? _decodeCurrentMapView(String message) {
+    final map = jsonDecode(message) as Map<String, dynamic>;
+    if (map['document'] != _mapDocument || map['owner'] != widget.cameraOwner) {
+      return null;
+    }
+    return (
+      lng: (map['lng'] as num).toDouble(),
+      lat: (map['lat'] as num).toDouble(),
+      zoom: (map['zoom'] as num).toDouble(),
+    );
+  }
+
   void _handleMapViewPush(String message) {
+    if (_awaitingReturn) return;
     try {
-      final map = jsonDecode(message);
-      if (_awaitingReturn ||
-          map['document'] != _mapDocument ||
-          map['owner'] != widget.cameraOwner) {
-        return;
-      }
-
-      double readNum(dynamic v, String key) {
-        if (v is num) return v.toDouble();
-        throw StateError('Invalid $key: $v');
-      }
-
-      final mapView = (
-        lng: readNum(map['lng'], 'lng'),
-        lat: readNum(map['lat'], 'lat'),
-        zoom: readNum(map['zoom'], 'zoom'),
-      );
-
-      if (mapView != _currentRoughMapView) {
-        _currentRoughMapView = mapView;
-        widget.onRoughMapViewUpdate?.call(mapView);
+      final view = _decodeCurrentMapView(message);
+      if (view == null) return;
+      final update = (owner: widget.cameraOwner, view: view);
+      if (update != _lastMapView) {
+        _lastMapView = update;
+        widget.onRoughMapViewUpdate?.call(view);
       }
     } catch (e) {
       log.error('[base_map_webview] invalid mapView push: $message, error=$e');

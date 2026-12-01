@@ -115,7 +115,7 @@ void main() {
     f.geometryPending[b]!.complete(geometry(b));
     await flush();
     c.changeSort(AchievementRegionSort.coverage);
-    c.drillInto(b, 0, selectFirstChild: true);
+    c.openSelectedChildren();
     const locked = GeoEntityId(field0: 77);
     for (final path in [
       <GeoEntityId>[],
@@ -215,8 +215,7 @@ void main() {
       expect(c.outline?.entityId, a);
       expect(c.cameraRevision, 1);
       c.retryList();
-      f.rootPending.last.complete({b: row('B', area: 100)});
-      await flush();
+      expect(f.rootPending, hasLength(1));
       expect(c.selectedId, a);
       expect(f.geometryRequests, [a]);
     },
@@ -280,35 +279,31 @@ void main() {
     },
   );
 
-  test('chevron focuses its parent; Back restores prior selection, rows and offset', () async {
+  test('a slow parent outline cannot block navigation or replace the selected child', () async {
     final f = Fixture();
     await f.initialize();
     final c = f.controller();
-    c.openRoot();
-    expect(c.outline, isNull);
-    expect(c.initialCameraRevision, 1);
+    addTearDown(c.dispose);
+    c.openRoot(initialSelection: b);
     f.rootPending.last.complete(f.root);
     await flush();
-    f.geometryPending[a]!.complete(geometry(a));
-    await flush();
-    final firstFit = c.cameraRevision;
-    c.drillInto(b, 42);
-    expect(c.selectedId, b);
-    expect(c.outline, isNull);
-    expect(c.rows, isEmpty);
-    f.geometryPending[b]!.complete(geometry(b));
+    final parentRead = f.geometryPending[b]!;
+    c.openSelectedChildren();
     f.childPending.last.complete(f.child);
     await flush();
-    expect(c.rows.keys, [leaf]);
-    expect(c.outline?.entityId, b);
-    expect(c.cameraRevision, greaterThan(firstFit));
+    expect(c.selectedId, leaf);
+    f.geometryPending[leaf]!.complete(geometry(leaf));
+    await flush();
+    parentRead.complete(geometry(b));
+    await flush();
+    expect(c.outline?.entityId, leaf);
+    expect(c.cameraRevision, 1);
     c.back();
     expect(c.rows.keys, [a, b]);
-    expect(c.selectedId, a);
-    expect(c.restoredScrollOffset, 42);
-    expect(c.outline?.entityId, a);
-    expect(c.cameraRevision, greaterThan(firstFit));
-    c.dispose();
+    expect(c.selectedId, b);
+    f.geometryPending[b]!.complete(geometry(b));
+    await flush();
+    expect(c.outline?.entityId, b);
   });
 
   test('leaf focuses without a drill action; repeat selection refits cached result', () async {
@@ -318,12 +313,16 @@ void main() {
     c.openRoot();
     f.rootPending.last.complete(f.root);
     await flush();
-    c.drillInto(b, 0);
+    c.select(b);
     f.geometryPending[b]!.complete(geometry(b));
+    await flush();
+    c.openSelectedChildren();
     f.childPending.last.complete(f.child);
     await flush();
     expect(c.rows[leaf]!.hasChildren, isFalse);
-    c.select(leaf);
+    expect(c.selectedId, leaf);
+    c.openSelectedChildren();
+    expect(c.depth, 1);
     f.geometryPending[leaf]!.complete(geometry(leaf));
     await flush();
     final revision = c.cameraRevision;
@@ -331,6 +330,9 @@ void main() {
     expect(c.cameraRevision, revision + 1);
     expect(f.geometryRequests, [a, b, leaf]);
     expect(c.outline?.entityId, leaf);
+    c.back();
+    expect(c.outline?.entityId, b);
+    expect(f.geometryRequests, [a, b, leaf]);
     c.dispose();
   });
 

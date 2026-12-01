@@ -105,7 +105,9 @@ class _Controller extends PlatformInAppWebViewController {
   final commands = <Map<String, dynamic>>[];
   final scripts = <String>[];
   Future<bool>? nextAcknowledgment;
+  Future<String>? mapViewReply;
   bool failNextRefresh = false;
+  bool failNextAppearance = false;
 
   @override
   Future<void> addWebMessageListener(
@@ -138,9 +140,16 @@ class _Controller extends PlatformInAppWebViewController {
     ContentWorld? contentWorld,
   }) async {
     scripts.add(source);
+    if (source == 'getCurrentMapView()' && mapViewReply != null) {
+      return mapViewReply;
+    }
     if (failNextRefresh && source.contains('refreshMapData()')) {
       failNextRefresh = false;
       throw StateError('refresh evaluation failed');
+    }
+    if (failNextAppearance && source.startsWith('window.applyMapAppearance')) {
+      failNextAppearance = false;
+      throw StateError('appearance evaluation failed');
     }
     const prefix = 'window.applyAchievementRegionCommand(';
     if (source.contains('window.getMapAttribution')) return 'Provider credits';
@@ -235,6 +244,57 @@ class _Fixture {
 }
 
 void main() {
+  testWidgets(
+    'a live camera read cannot reuse the previous map owner or document',
+    (tester) async {
+      final fixture = _Fixture(tester);
+      await fixture.show(1, null, null, owner: 1);
+      await fixture.connect();
+      final state = tester.state<BaseMapWebviewState>(
+        find.byType(BaseMapWebview),
+      );
+      final old = {'document': 0, 'owner': 1, 'lng': 120, 'lat': 30, 'zoom': 5};
+      fixture.controller.push('onMapViewChanged', old);
+      final reply = Completer<String>();
+      fixture.controller.mapViewReply = reply.future;
+      final pending = state.getCurrentMapView();
+      await fixture.show(1, null, null, owner: 2);
+      reply.complete(jsonEncode(old));
+      expect(await pending, isNull);
+      expect(await state.getCurrentMapView(), isNull);
+
+      final current = {...old, 'owner': 2, 'lng': -100};
+      fixture.controller.mapViewReply = Future.value(jsonEncode(current));
+      expect(await state.getCurrentMapView(), (
+        lng: -100.0,
+        lat: 30.0,
+        zoom: 5.0,
+      ));
+      await fixture.reload();
+      expect(await state.getCurrentMapView(), isNull);
+    },
+  );
+
+  testWidgets('selecting the same basemap retries a failed appearance update', (
+    tester,
+  ) async {
+    final fixture = _Fixture(tester);
+    await fixture.show(null, null, null);
+    await fixture.connect();
+    fixture.controller.scripts.clear();
+    fixture.controller.failNextAppearance = true;
+    final basemap = MapStyle.all.last.ref;
+    fixture.styles.select(basemap);
+    await tester.pumpAndSettle();
+    fixture.styles.select(basemap);
+    await tester.pumpAndSettle();
+    final updates = fixture.controller.scripts.where(
+      (s) => s.startsWith('window.applyMapAppearance'),
+    );
+    expect(updates, hasLength(2));
+    expect(updates.first, updates.last);
+  });
+
   testWidgets(
     'Settings Record Explorer uses changed basemap and fog in the same document',
     (tester) async {
@@ -420,6 +480,13 @@ void main() {
       addTearDown(shared.dispose);
       final page = ValueNotifier(0);
       addTearDown(page.dispose);
+      page.addListener(() {
+        shared.scene = switch (page.value) {
+          0 => SharedMapScene.record,
+          2 => SharedMapScene.explorer,
+          _ => SharedMapScene.hidden,
+        };
+      });
       var recordTaps = 0;
       await tester.pumpWidget(
         ChangeNotifierProvider<GpsManager>.value(
@@ -428,8 +495,6 @@ void main() {
             home: ValueListenableBuilder<int>(
               valueListenable: page,
               builder: (context, selected, _) {
-                shared.recordActive = selected == 0;
-                shared.explorerActive = selected == 2;
                 shared.publishRecord(
                   BaseMapWebview(
                     mapRendererProxy: fixture.defaultRenderer,
@@ -492,8 +557,7 @@ void main() {
       final fixture = _Fixture(tester);
       final tracks = _Renderer();
       final shared = SharedMapController()
-        ..recordActive = false
-        ..overviewActive = true
+        ..scene = SharedMapScene.overview
         ..overviewView = (lng: 122.0, lat: 29.0, zoom: 1.0)
         ..achievementRenderer = tracks;
       addTearDown(shared.dispose);
@@ -515,13 +579,11 @@ void main() {
       await fixture.connect();
       final original = shared.mapKey.currentState;
       fixture.controller.commands.clear();
-      shared.overviewActive = false;
-      shared.explorerActive = true;
+      shared.scene = SharedMapScene.explorer;
       shared.publishExplorer((
         featureGeojson: null,
         flyToBounds: null,
         flyToView: null,
-        panBounds: null,
         boundsPadding: const EdgeInsets.only(bottom: 300),
         cameraRevision: 1,
       ));
@@ -537,7 +599,6 @@ void main() {
         featureGeojson: _b,
         flyToBounds: _boundsB,
         flyToView: null,
-        panBounds: null,
         boundsPadding: const EdgeInsets.only(bottom: 160),
         cameraRevision: 2,
       ));
@@ -549,6 +610,15 @@ void main() {
         hasLength(1),
       );
       expect(fixture.controller.commands.last['featureGeoJson'], _b);
+      // A track request from the outgoing tab may complete before it unmounts.
+      shared.scene = SharedMapScene.record;
+      shared.achievementRenderer = tracks;
+      shared.scene = SharedMapScene.overview;
+      await tester.pumpAndSettle();
+      expect(
+        shared.mapKey.currentState!.widget.mapRendererProxy,
+        same(fixture.defaultRenderer),
+      );
       expect(shared.mapKey.currentState, same(original));
       expect(fixture.platform.platformViews, 1);
       expect(fixture.controller.documentLoads, 1);
@@ -563,7 +633,7 @@ void main() {
       addTearDown(shared.dispose);
       var available = false;
       var taps = 0;
-      shared.recordActive = false;
+      shared.scene = SharedMapScene.hidden;
       shared.publishRecord(
         BaseMapWebview(
           mapRendererProxy: fixture.defaultRenderer,
@@ -603,8 +673,7 @@ void main() {
         true,
         _Reply(),
       );
-      shared.explorerActive = true;
-      shared.notifyListeners();
+      shared.scene = SharedMapScene.explorer;
       await tester.pumpAndSettle();
       expect(
         available,
@@ -616,15 +685,13 @@ void main() {
         'Provider credits',
       );
       // A document reset while hidden must discard the previous document's credits.
-      shared.explorerActive = false;
-      shared.notifyListeners();
+      shared.scene = SharedMapScene.hidden;
       await tester.pumpAndSettle();
       fixture.webView.platform.params.onLoadStart!(
         fixture.webController,
         WebUri('about:blank'),
       );
-      shared.explorerActive = true;
-      shared.notifyListeners();
+      shared.scene = SharedMapScene.explorer;
       await tester.pumpAndSettle();
       expect(available, isFalse);
     },
@@ -765,12 +832,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       await fixture.connect();
-      shared.recordActive = false;
-      shared.explorerActive = true;
+      shared.scene = SharedMapScene.explorer;
       final fit = fixture.holdNextAcknowledgment();
       shared.publishExplorer((
         featureGeojson: _a,
-        panBounds: null,
         flyToBounds: _boundsA,
         flyToView: null,
         boundsPadding: const EdgeInsets.all(24),
@@ -780,10 +845,7 @@ void main() {
       fixture.gps.reads = 0;
       fixture.controller.scripts.clear();
       final exit = fixture.holdNextAcknowledgment();
-      shared.clearExplorer();
-      shared.explorerActive = false;
-      shared.recordActive = true;
-      shared.notifyListeners();
+      shared.scene = SharedMapScene.record;
       await tester.pumpAndSettle();
       final command = fixture.controller.commands.last;
       expect(command['view'], {'lng': 10, 'lat': 20, 'zoom': 4});

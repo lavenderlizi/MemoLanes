@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:memolanes/common/duo_device.dart';
-import 'package:memolanes/body/achievement/achievement_explorer_map_controls.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/services.dart';
 import 'package:memolanes/common/component/map_controls/screenshot_button.dart';
@@ -11,7 +10,7 @@ import 'package:memolanes/common/component/base_map_webview.dart'
     show BaseMapWebviewState, MapBounds;
 import 'package:memolanes/body/map/screenshot/screenshot_preview_page.dart';
 import 'package:memolanes/body/map/screenshot/screenshot_composition.dart';
-import 'package:memolanes/body/achievement/achievement_region_area_list_page.dart';
+import 'package:memolanes/body/achievement/achievement_region_ranking.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:memolanes/common/component/map_glass_back_button.dart';
 import 'package:memolanes/common/component/capsule_style_overlay_app_bar.dart';
@@ -216,10 +215,8 @@ class _Fixture {
       locate: ({required lng, required lat}) async =>
           lng < 0 ? [_a] : [_leaf, _b],
     ),
-    controlsBuilder: chrome
-        ? (context, region) => AchievementExplorerMapControls(
-            region: region,
-            showLayers: false,
+    attribution: chrome
+        ? MapCopyrightButton(
             readAttribution: () async {
               attributionReads++;
               return null;
@@ -460,7 +457,6 @@ void main() {
       tester.element(heading).appColors.deepGreen,
     );
     expect(find.byType(MapGlassBackButton), findsOneWidget);
-    expect(fixture.mapState!.panBounds, isNull);
     final initialRevision = fixture.mapState!.cameraRevision;
     final initialY = tester.getTopLeft(title('China')).dy;
     // A short drag reveals a neighbor but snaps back to the same country.
@@ -495,12 +491,10 @@ void main() {
       tester.getTopLeft(title('Other subdivision')).dx,
       greaterThan(initialX),
     );
-    expect(fixture.mapState!.panBounds, isNull);
     await horizontal.moveBy(const Offset(-120, 0));
     await horizontal.up();
     await tester.pumpAndSettle();
     expect(title('Other subdivision'), findsOneWidget);
-    expect(fixture.mapState!.panBounds, isNull);
     key.currentState!.selectAt((lng: -100, lat: 50));
     await tester.pumpAndSettle();
     expect(title('Canada'), findsOneWidget);
@@ -516,7 +510,6 @@ void main() {
     await tester.drag(card, const Offset(250, 0));
     await tester.pumpAndSettle();
     expect(title('China'), findsOneWidget);
-    expect(fixture.mapState!.panBounds, isNull);
     expect(
       find.descendant(
         of: card,
@@ -533,11 +526,11 @@ void main() {
     );
     await tester.tap(find.byTooltip('Show region ranking'));
     await tester.pumpAndSettle();
-    final tiles = find.byType(AchievementRegionAreaListTile);
+    final tiles = find.byType(AchievementRegionRankTile);
     expect(
       tester
-          .widgetList<AchievementRegionAreaListTile>(tiles)
-          .map((row) => (row.rank, row.item.name, row.item.selected)),
+          .widgetList<AchievementRegionRankTile>(tiles)
+          .map((row) => (row.rank, row.item.name, row.selected)),
       [(1, 'Canada', false), (2, 'China', true)],
     );
     await tester.tap(find.descendant(of: tiles, matching: find.text('Canada')));
@@ -706,7 +699,6 @@ void main() {
           find.descendant(of: card, matching: find.text(name)),
           findsOneWidget,
         );
-        expect(targets.last.panBounds, isNull);
       }
       final beforeTap = targets.last.cameraRevision;
       await tester.tapAt(
@@ -849,12 +841,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Test subdivision'), findsOneWidget);
-      expect(fixture.mapState!.panBounds, isNull);
     },
   );
 
   testWidgets(
-    'system back cancels a horizontal preview while country geometry loads',
+    'a subdivision is selectable and can return while the country outline loads',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 780));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -878,14 +869,13 @@ void main() {
       await tester.drag(card, const Offset(-250, 0));
       await tester.pumpAndSettle();
       expect(title('Test subdivision'), findsOneWidget);
-      expect(fixture.mapState!.panBounds, isNull);
+      expect(fixture.geometryAttemptsById[_leaf], 1);
       key.currentState!.requestBack();
       await tester.pumpAndSettle();
       ready.complete();
       await tester.pumpAndSettle();
       expect(closed, isFalse);
       expect(title('China'), findsOneWidget);
-      expect(fixture.mapState!.panBounds, isNull);
     },
   );
 
@@ -920,9 +910,9 @@ void main() {
 
       final card = find.byType(AchievementRegionCard);
       final map = tester.element(find.byKey(_map));
-      final tiles = find.byType(AchievementRegionAreaListTile);
+      final tiles = find.byType(AchievementRegionRankTile);
       List<String> names() => tester
-          .widgetList<AchievementRegionAreaListTile>(tiles)
+          .widgetList<AchievementRegionRankTile>(tiles)
           .map((tile) => tile.item.name)
           .toList();
       expect(Navigator.canPop(tester.element(card)), isFalse);
@@ -979,11 +969,11 @@ void main() {
     await _pumpApp(tester, fixture.page(key: key, differingSort: true));
     final card = find.byType(AchievementRegionCard);
     final sort = find.byType(AchievementRegionSortControl);
-    final tiles = find.byType(AchievementRegionAreaListTile);
+    final tiles = find.byType(AchievementRegionRankTile);
     Finder sortBy(String label) =>
         find.descendant(of: sort, matching: find.text(label));
     List<String> names() => tester
-        .widgetList<AchievementRegionAreaListTile>(tiles)
+        .widgetList<AchievementRegionRankTile>(tiles)
         .map((tile) => tile.item.name)
         .toList();
     await tester.tap(sortBy('Unlock rate'));
@@ -1000,7 +990,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(names(), ['Canada', 'China']);
     expect(
-      tester.widget<AchievementRegionAreaListTile>(tiles.last).item.selected,
+      tester.widget<AchievementRegionRankTile>(tiles.last).selected,
       isTrue,
     );
     expect(fixture.mapState!.cameraRevision, revision);
@@ -1011,7 +1001,6 @@ void main() {
     await tester.drag(card, const Offset(-180, 0));
     await tester.pumpAndSettle();
     expect(find.text('Other subdivision'), findsOneWidget);
-    expect(fixture.mapState!.panBounds, isNull);
     await tester.tap(find.byTooltip('Show region ranking'));
     await tester.pumpAndSettle();
     expect(names(), ['Other subdivision', 'Test subdivision']);
@@ -1298,7 +1287,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
-          of: find.byType(AchievementRegionAreaListTile),
+          of: find.byType(AchievementRegionRankTile),
           matching: find.text('China'),
         ),
       );
@@ -1315,7 +1304,7 @@ void main() {
       final fixture = _Fixture();
       await fixture.manager.initialize();
       await _pumpApp(tester, fixture.page(rootRows: {_a: _row('Canada', 0)}));
-      expect(find.byType(AchievementRegionAreaListTile), findsNothing);
+      expect(find.byType(AchievementRegionRankTile), findsNothing);
       expect(fixture.geometryAttempts, 0);
       expect(fixture.mapState!.flyToBounds, isNull);
       expect(find.byType(AchievementRegionCard), findsOneWidget);

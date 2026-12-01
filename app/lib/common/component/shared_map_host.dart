@@ -1,7 +1,23 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/achievement/achievement_region_explorer.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
+
+typedef AchievementRegionMapState = ({
+  String? featureGeojson,
+  MapBounds? flyToBounds,
+  MapView? flyToView,
+  EdgeInsets boundsPadding,
+  int cameraRevision,
+});
+
+enum SharedMapScene {
+  record,
+  hidden,
+  overview,
+  explorer;
+
+  bool get isAchievement => this == overview || this == explorer;
+}
 
 /// The shell owns the native view key. Clients publish drawing/camera inputs,
 /// never move the platform view into their own layout subtree.
@@ -10,13 +26,21 @@ class SharedMapController extends ChangeNotifier {
   final viewportKey = GlobalKey();
   BaseMapWebview? _record;
   AchievementRegionMapState? _explorer;
-  bool recordActive = true;
-  bool _overviewActive = false;
-  bool get overviewActive => _overviewActive;
-  set overviewActive(bool active) {
-    if (active == _overviewActive) return;
-    _overviewActive = active;
-    _cameraOwner++;
+  SharedMapScene _scene = SharedMapScene.record;
+  int _cameraOwner = 0;
+  SharedMapScene get scene => _scene;
+  set scene(SharedMapScene next) {
+    if (_scene == next) return;
+    if (_scene.isAchievement || next.isAchievement) {
+      _cameraOwner++;
+      _explorer = null;
+    }
+    if (_scene.isAchievement && !next.isAchievement) {
+      returnPending = true;
+      _achievementRenderer = null;
+    }
+    _scene = next;
+    notifyListeners();
   }
 
   MapView? overviewView;
@@ -26,22 +50,17 @@ class SharedMapController extends ChangeNotifier {
   int overviewRevision = 0;
   api.MapRendererProxy? _achievementRenderer;
   set achievementRenderer(api.MapRendererProxy? renderer) {
-    if (_disposed || _achievementRenderer == renderer) return;
+    if (_disposed ||
+        !_scene.isAchievement ||
+        _achievementRenderer == renderer) {
+      return;
+    }
     _achievementRenderer = renderer;
     notifyListeners();
   }
 
   bool overviewMoved = false;
-  bool _explorerActive = false;
-  int _cameraOwner = 0;
   api.MapRendererProxy? mainRenderer;
-  bool get explorerActive => _explorerActive;
-  set explorerActive(bool active) {
-    if (_explorerActive == active) return;
-    _explorerActive = active;
-    _explorer = null;
-    _cameraOwner++;
-  }
 
   MapView? returnView;
   bool returnPending = false;
@@ -66,14 +85,9 @@ class SharedMapController extends ChangeNotifier {
 
   bool _disposed = false;
   void publishExplorer(AchievementRegionMapState map) {
-    if (_explorer == map) return;
+    if (_scene != SharedMapScene.explorer || _explorer == map) return;
     _explorer = map;
     notifyListeners();
-  }
-
-  void clearExplorer() {
-    returnPending = true;
-    _explorer = null;
   }
 
   @override
@@ -96,9 +110,10 @@ class SharedMapHost extends StatelessWidget {
       builder: (context, _) {
         final map = controller._record;
         if (map == null) return const SizedBox.expand();
-        final explorer = controller.explorerActive;
-        final overview = controller.overviewActive;
-        final achievement = explorer || overview;
+        final scene = controller.scene;
+        final explorer = scene == SharedMapScene.explorer;
+        final overview = scene == SharedMapScene.overview;
+        final achievement = scene.isAchievement;
         final target = controller._explorer;
         return BaseMapWebview(
           key: controller.mapKey,
@@ -118,7 +133,6 @@ class SharedMapHost extends StatelessWidget {
               ? target?.flyToView
               : map.flyToView,
           frameGlobe: overview && controller.fitOverviewGlobe,
-          panBounds: explorer ? target?.panBounds : null,
           returnMapView: !achievement && controller.returnPending
               ? controller.returnView
               : null,
@@ -132,28 +146,31 @@ class SharedMapHost extends StatelessWidget {
               : null,
           achievementRegionGeoJson: explorer ? target?.featureGeojson : null,
           overlayPanel: achievement ? null : map.overlayPanel,
-          trackingMode: controller.recordActive
+          trackingMode: scene == SharedMapScene.record
               ? map.trackingMode
               : TrackingMode.off,
-          onMapAttributionChanged: (available) {
-            // Credits are document lifecycle state, not a hidden-map interaction.
-            map.onMapAttributionChanged?.call(available);
-          },
-          onMapTap: controller.recordActive && !explorer && map.onMapTap != null
+          onMapAttributionChanged: map.onMapAttributionChanged,
+          onMapTap: scene == SharedMapScene.record && map.onMapTap != null
               ? () {
-                  if (controller.recordActive) map.onMapTap?.call();
+                  if (controller.scene == SharedMapScene.record) {
+                    map.onMapTap?.call();
+                  }
                 }
               : null,
           onCoordinateTap: explorer ? onRegionTap : null,
           onMapMoved: () {
-            if (controller.overviewActive) controller.overviewMoved = true;
-            if (controller.recordActive) {
+            if (controller.scene == SharedMapScene.overview) {
+              controller.overviewMoved = true;
+            }
+            if (controller.scene == SharedMapScene.record) {
               controller.returnView = null;
               map.onMapMoved?.call();
             }
           },
           onRoughMapViewUpdate: (view) {
-            if (controller.recordActive) map.onRoughMapViewUpdate?.call(view);
+            if (controller.scene == SharedMapScene.record) {
+              map.onRoughMapViewUpdate?.call(view);
+            }
           },
         );
       },

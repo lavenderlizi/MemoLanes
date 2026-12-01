@@ -3,9 +3,8 @@ import 'dart:ui' as ui show TextDirection;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/achievement/achievement_region_area_list_page.dart';
+import 'package:memolanes/body/achievement/achievement_region_ranking.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
-import 'package:memolanes/body/achievement/achievement_region_sort.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/body/journey/compact_journey_info_card.dart';
 import 'package:memolanes/common/app_haptics.dart';
@@ -113,7 +112,7 @@ class AchievementRegionCardState extends State<AchievementRegionCard> {
   bool back() {
     final depth = widget.controller.depth;
     if (_levels.hasClients && _levels.page! > depth + .001) {
-      // The next level can already be visible while its parent outline loads.
+      // A back action can arrive before a horizontal swipe settles.
       _settleLevel(depth);
       return true;
     }
@@ -135,12 +134,10 @@ class AchievementRegionCardState extends State<AchievementRegionCard> {
     final selected = controller.selectedId;
     _dragOrigin = null;
     await _animateTo(_levels, target);
-    bool atTarget() =>
-        mounted &&
-        motion == _motion &&
-        _levels.hasClients &&
-        (_levels.page! - target).abs() < .001;
-    if (!atTarget() ||
+    if (!mounted ||
+        motion != _motion ||
+        !_levels.hasClients ||
+        (_levels.page! - target).abs() >= .001 ||
         controller.depth != depth ||
         controller.selectedId != selected) {
       return;
@@ -148,7 +145,7 @@ class AchievementRegionCardState extends State<AchievementRegionCard> {
     if (target < depth) {
       controller.back(toDepth: target);
     } else if (target > depth) {
-      await controller.openSelectedChildren(stillRequested: atTarget);
+      controller.openSelectedChildren();
     }
   }
 
@@ -265,7 +262,7 @@ class AchievementRegionCardState extends State<AchievementRegionCard> {
                 }
                 final first = data.unlocked.entries.first;
                 return _RegionInfo(
-                  item: AchievementRegionAreaListItem.fromEntity(
+                  item: RegionAreaSummary.fromEntity(
                     first.value,
                     widget.worldview,
                     showFlag: false,
@@ -289,7 +286,7 @@ class AchievementRegionCardState extends State<AchievementRegionCard> {
           final ranking = level == depth && widget.rankingOpen
               ? PageStorage(
                   bucket: _rankingStorage,
-                  child: _RegionRanking(
+                  child: AchievementRegionRanking(
                     stage: stage,
                     worldview: widget.worldview,
                     sort: controller.sortMode,
@@ -426,7 +423,7 @@ class _SiblingPagesState extends State<_SiblingPages> {
               controller.outline == null &&
               !controller.isGeometryLoading;
           return _RegionInfo(
-            item: AchievementRegionAreaListItem.fromEntity(
+            item: RegionAreaSummary.fromEntity(
               entity,
               widget.worldview,
               showFlag: stage.parent == null,
@@ -441,77 +438,6 @@ class _SiblingPagesState extends State<_SiblingPages> {
                 : null,
           );
         },
-      ),
-    );
-  }
-}
-
-class _RegionRanking extends StatelessWidget {
-  const _RegionRanking({
-    required this.stage,
-    required this.worldview,
-    required this.sort,
-    required this.onSort,
-    required this.onSelected,
-  });
-
-  final RegionCardLevel stage;
-  final String worldview;
-  final AchievementRegionSort sort;
-  final ValueChanged<AchievementRegionSort> onSort;
-  final ValueChanged<GeoEntityId> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final entries = stage.rows.entries.toList(growable: false);
-    final showFlags = stage.parent == null;
-    return LayoutBuilder(
-      builder: (context, constraints) => Column(
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: constraints.maxHeight * .5),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: SizedBox(
-                width: constraints.maxWidth,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 6,
-                  ),
-                  child: AchievementRegionSortControl(
-                    value: sort,
-                    onChanged: onSort,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: ListView.separated(
-              key: PageStorageKey((stage.parent, sort)),
-              primary: false,
-              padding: const EdgeInsets.only(bottom: 6),
-              itemCount: entries.length,
-              separatorBuilder: (_, _) =>
-                  const Divider(height: 1, indent: 16, endIndent: 16),
-              itemBuilder: (context, index) {
-                final row = entries[index];
-                return AchievementRegionAreaListTile(
-                  rank: index + 1,
-                  showIcon: showFlags,
-                  item: AchievementRegionAreaListItem.fromEntity(
-                    row.value,
-                    worldview,
-                    showFlag: showFlags,
-                    selected: row.key == stage.selected,
-                    onTap: () => onSelected(row.key),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -567,7 +493,7 @@ class _RegionInfo extends StatelessWidget {
     this.onRetry,
   });
 
-  final AchievementRegionAreaListItem item;
+  final RegionAreaSummary item;
   final int index;
   final int count;
   final Widget? ranking;

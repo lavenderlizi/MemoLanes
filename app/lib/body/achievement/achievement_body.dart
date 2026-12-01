@@ -119,7 +119,8 @@ class _AchievementBodyState extends State<AchievementBody> {
     return showMapScreenshotPreview(
       context,
       map: widget.sharedMap.mapKey.currentState,
-      isActive: () => mounted && widget.sharedMap.overviewActive,
+      isActive: () =>
+          mounted && widget.sharedMap.scene == SharedMapScene.overview,
       globeAreaCaption: '$title  ${area.value} ${area.unit}',
     );
   }

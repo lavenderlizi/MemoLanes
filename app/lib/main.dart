@@ -1,12 +1,5 @@
 import 'dart:async';
 
-import 'package:memolanes/body/achievement/achievement_explorer_map_controls.dart';
-
-import 'package:memolanes/body/achievement/achievement_region_explorer.dart';
-import 'package:memolanes/common/component/shared_map_host.dart';
-
-import 'package:memolanes/theme/app_theme.dart';
-
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:memolanes/app_bootstrap.dart';
 import 'package:memolanes/body/achievement/achievement_body.dart'
     deferred as achievement;
+import 'package:memolanes/body/achievement/achievement_region_explorer.dart';
 import 'package:memolanes/body/map/map_body.dart';
 import 'package:memolanes/body/map/journey_flow_controller.dart';
 import 'package:memolanes/body/map/screenshot/system_screenshot_listener.dart';
@@ -29,6 +23,7 @@ import 'package:memolanes/common/component/app_navigation_shell.dart';
 import 'package:memolanes/common/component/bottom_nav_bar.dart';
 import 'package:memolanes/common/component/database_version_too_new_gate.dart';
 import 'package:memolanes/common/component/map_controls/map_copyright_button.dart';
+import 'package:memolanes/common/component/shared_map_host.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/log.dart';
@@ -38,6 +33,7 @@ import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/service/location/last_known_location.dart';
 import 'package:memolanes/src/rust/api/achievement.dart' show GeoEntityId;
+import 'package:memolanes/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 
 void main() async {
@@ -186,12 +182,11 @@ class MyHomePage extends StatefulWidget {
 
 class _MyHomePageState extends State<MyHomePage> {
   int _selectedIndex = 0;
-  bool _explorerOpen = false;
+  bool get _explorerOpen => _sharedMap.scene == SharedMapScene.explorer;
   GeoEntityId? _initialCountry;
   int _navigationRequest = 0;
   final _sharedMap = SharedMapController();
   final _explorerKey = GlobalKey<AchievementRegionExplorerState>();
-  final _explorerViewportKey = GlobalKey();
   bool _recordMapOnly = false;
   bool _hasMapAttribution = false;
   final _journeys = JourneyFlowController();
@@ -248,13 +243,15 @@ class _MyHomePageState extends State<MyHomePage> {
       );
       _sharedMap.overviewRevision++;
       if (position == null) unawaited(_locateGlobe(request));
-    } else if (_selectedIndex == 3) {
-      _sharedMap.clearExplorer();
-      _sharedMap.achievementRenderer = null;
     }
     setState(() {
       _selectedIndex = index;
       _recordMapOnly = false;
+      _sharedMap.scene = switch (index) {
+        3 => SharedMapScene.overview,
+        4 => SharedMapScene.hidden,
+        _ => SharedMapScene.record,
+      };
     });
   }
 
@@ -379,9 +376,6 @@ class _MyHomePageState extends State<MyHomePage> {
     required double topSafeArea,
     required double bottomSafeArea,
   }) {
-    _sharedMap.recordActive = _selectedIndex <= 2 && !_explorerOpen;
-    _sharedMap.explorerActive = _explorerOpen;
-    _sharedMap.overviewActive = _selectedIndex == 3 && !_explorerOpen;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -414,50 +408,39 @@ class _MyHomePageState extends State<MyHomePage> {
     initialCountry: _initialCountry,
     readMap: () => _sharedMap.mapKey.currentState,
     onClose: _closeExplorer,
-    controlsBuilder: (context, region) => AchievementExplorerMapControls(
-      region: region,
-      showLayers: false,
-      readAttribution: _hasMapAttribution
-          ? () async =>
-                await _sharedMap.mapKey.currentState?.getMapAttribution()
-          : null,
-    ),
-    mapBuilder: (context, target) => SizedBox.expand(
-      key: _explorerViewportKey,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || !_explorerOpen) return;
-            final viewport = _explorerViewportKey.currentContext
-                ?.findRenderObject();
-            final host = _sharedMap.viewportKey.currentContext
-                ?.findRenderObject();
-            if (viewport is! RenderBox ||
-                host is! RenderBox ||
-                !viewport.hasSize) {
-              return;
-            }
-            final origin =
-                viewport.localToGlobal(Offset.zero) -
-                host.localToGlobal(Offset.zero);
-            final rect = origin & viewport.size;
-            _sharedMap.publishExplorer((
-              featureGeojson: target.featureGeojson,
-              flyToBounds: target.flyToBounds,
-              flyToView: target.flyToView,
-              panBounds: target.panBounds,
-              boundsPadding: EdgeInsets.fromLTRB(
-                rect.left + target.boundsPadding.left,
-                rect.top + target.boundsPadding.top,
-                host.size.width - rect.right + target.boundsPadding.right,
-                host.size.height - rect.bottom + target.boundsPadding.bottom,
-              ),
-              cameraRevision: target.cameraRevision,
-            ));
-          });
-          return const SizedBox.expand();
-        },
-      ),
+    attribution: _hasMapAttribution ? _mapCopyrightButton() : null,
+    mapBuilder: (_, target) => LayoutBuilder(
+      builder: (context, _) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!context.mounted || !_explorerOpen) return;
+          final viewport = context.findRenderObject();
+          final host = _sharedMap.viewportKey.currentContext
+              ?.findRenderObject();
+          if (viewport is! RenderBox ||
+              host is! RenderBox ||
+              !viewport.hasSize ||
+              !host.hasSize) {
+            return;
+          }
+          final origin =
+              viewport.localToGlobal(Offset.zero) -
+              host.localToGlobal(Offset.zero);
+          final rect = origin & viewport.size;
+          _sharedMap.publishExplorer((
+            featureGeojson: target.featureGeojson,
+            flyToBounds: target.flyToBounds,
+            flyToView: target.flyToView,
+            boundsPadding: EdgeInsets.fromLTRB(
+              rect.left + target.boundsPadding.left,
+              rect.top + target.boundsPadding.top,
+              host.size.width - rect.right + target.boundsPadding.right,
+              host.size.height - rect.bottom + target.boundsPadding.bottom,
+            ),
+            cameraRevision: target.cameraRevision,
+          ));
+        });
+        return const SizedBox.expand();
+      },
     ),
   );
 
@@ -476,12 +459,12 @@ class _MyHomePageState extends State<MyHomePage> {
     _sharedMap.overviewMoved = true;
     setState(() {
       _initialCountry = country;
-      _explorerOpen = true;
+      _sharedMap.scene = SharedMapScene.explorer;
     });
   }
 
   void _closeExplorer() {
-    setState(() => _explorerOpen = false);
+    setState(() => _sharedMap.scene = SharedMapScene.overview);
   }
 
   Widget _buildDeferredTabBody(

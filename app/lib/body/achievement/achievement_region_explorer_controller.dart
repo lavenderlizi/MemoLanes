@@ -20,16 +20,14 @@ class _NavigationFrame {
     required this.rows,
     required this.selectedId,
     required this.outline,
-    required this.scrollOffset,
     required this.sortMode,
     required this.hasRegionStats,
   });
 
   final achievement.GeoEntityId? parent;
   final RegionRows rows;
-  final achievement.GeoEntityId? selectedId;
+  final achievement.GeoEntityId selectedId;
   final achievement.RegionGeometry? outline;
-  final double scrollOffset;
   final AchievementRegionSort sortMode;
   final bool hasRegionStats;
 }
@@ -62,18 +60,14 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   Future<RegionCardRows>? _preview;
   int _stageGeneration = 0;
   int _selectionGeneration = 0;
-  int _worldviewGeneration = 0;
   late bool _activating;
   bool _disposed = false;
-  bool _awaitingInitialRoot = false;
+  bool _selectAfterLoad = false;
   bool _selectFirstOnOpen = true;
   achievement.GeoEntityId? _preferredRoot;
-  bool _selectFirstChild = false;
   int _tapRevision = 0;
   achievement.GeoEntityId? _parent;
-  achievement.RegionGeometry? _cachedGeometry;
   Future<void>? _geometryRepair;
-  Future<void>? _geometryRead;
 
   RegionRows rows = const {};
   bool hasRegionStats = false;
@@ -84,7 +78,6 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   Object? geometryError;
   bool isLoading = false;
   bool isGeometryLoading = false;
-  double? restoredScrollOffset;
   int cameraRevision = 0;
   int initialCameraRevision = 0;
   bool get canGoBack => _frames.isNotEmpty;
@@ -118,16 +111,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
         result.entries
             .where((entry) => entry.value.visitedAreaM2 > BigInt.zero)
             .toList()
-          ..sort(
-            (a, b) => mode.compare(
-              aVisited: a.value.visitedAreaM2.toDouble(),
-              aTotal: a.value.totalAreaM2.toDouble(),
-              aSortKey: a.value.isoA3Eh ?? a.value.nameKey.value,
-              bVisited: b.value.visitedAreaM2.toDouble(),
-              bTotal: b.value.totalAreaM2.toDouble(),
-              bSortKey: b.value.isoA3Eh ?? b.value.nameKey.value,
-            ),
-          );
+          ..sort((a, b) => mode.compare(a.value, b.value));
     return (unlocked: Map.fromEntries(ranked), hasStats: result.isNotEmpty);
   }
 
@@ -137,15 +121,13 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   }) {
     _preview = null;
     _selectFirstOnOpen = selectFirst;
-    _awaitingInitialRoot = initialSelection != null || selectFirst;
+    _selectAfterLoad = initialSelection != null || selectFirst;
     _preferredRoot = initialSelection;
-    _selectFirstChild = false;
     _frames.clear();
     _parent = null;
     rows = const {};
     hasRegionStats = false;
     sortMode = AchievementRegionSort.area;
-    restoredScrollOffset = null;
     _clearSelection();
     initialCameraRevision++;
     _loadStage();
@@ -194,49 +176,26 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     }
   }
 
-  void drillInto(
-    achievement.GeoEntityId id,
-    double scrollOffset, {
-    bool selectFirstChild = false,
-  }) {
-    if (_activating || rows[id]?.hasChildren != true) return;
+  void openSelectedChildren() {
+    final id = selectedId;
+    if (_activating || id == null || rows[id]?.hasChildren != true) return;
     _frames.add(
       _NavigationFrame(
         parent: _parent,
         rows: rows,
-        selectedId: selectedId,
+        selectedId: id,
         outline: outline,
-        scrollOffset: scrollOffset,
         sortMode: sortMode,
         hasRegionStats: hasRegionStats,
       ),
     );
     _parent = id;
-    _selectFirstChild = selectFirstChild;
+    _selectAfterLoad = true;
     rows = const {};
     hasRegionStats = false;
     sortMode = AchievementRegionSort.area;
-    restoredScrollOffset = null;
-    if (!selectFirstChild) _select(id);
     _loadStage();
-    if (selectFirstChild) notifyListeners();
-  }
-
-  Future<void> openSelectedChildren({bool Function()? stillRequested}) async {
-    final id = selectedId;
-    if (id == null || rows[id]?.hasChildren != true) return;
-    final stage = _stageGeneration;
-    final selection = _selectionGeneration;
-    // A swipe can land during the parent's fly-in. Save its outline for Back
-    // and discard the swipe if the user has since moved on.
-    if (isGeometryLoading) await _geometryRead;
-    if (_disposed ||
-        stage != _stageGeneration ||
-        selection != _selectionGeneration ||
-        stillRequested?.call() == false) {
-      return;
-    }
-    drillInto(id, 0, selectFirstChild: true);
+    notifyListeners();
   }
 
   /// Returns false at the root so the caller can close the explorer.
@@ -251,7 +210,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   void _restoreLevel(int target, {achievement.GeoEntityId? focus}) {
     final frame = _frames[target];
     _frames.removeRange(target, depth);
-    _selectFirstChild = false;
+    _selectAfterLoad = false;
     _stageGeneration++;
     _parent = frame.parent;
     rows = frame.rows;
@@ -259,20 +218,17 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     sortMode = frame.sortMode;
     listError = null;
     isLoading = false;
-    restoredScrollOffset = frame.scrollOffset;
     _clearSelection();
-    selectedId = focus ?? frame.selectedId;
+    final id = focus ?? frame.selectedId;
+    selectedId = id;
     final saved = frame.outline;
-    if (selectedId == null) {
-      initialCameraRevision++;
-    } else if (saved != null &&
-        saved.entityId == selectedId &&
+    if (saved != null &&
+        saved.entityId == id &&
         saved.worldview == worldviewManager.currentWorldview) {
       outline = saved;
-      _cachedGeometry = saved;
       cameraRevision++;
     } else {
-      _readGeometry(selectedId!);
+      _readGeometry(id);
     }
     notifyListeners();
   }
@@ -288,14 +244,12 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     _selectionGeneration++;
     selectedId = null;
     outline = null;
-    _cachedGeometry = null;
     geometryError = null;
     isGeometryLoading = false;
   }
 
   void _select(achievement.GeoEntityId id) {
-    if (selectedId == id && _cachedGeometry != null) {
-      outline = _cachedGeometry;
+    if (selectedId == id && outline != null) {
       cameraRevision++;
       notifyListeners();
       return;
@@ -325,107 +279,87 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     }
   }
 
-  void _readGeometry(achievement.GeoEntityId id, {bool repair = false}) {
+  Future<void> _readGeometry(
+    achievement.GeoEntityId id, {
+    bool repair = false,
+  }) async {
     final selection = ++_selectionGeneration;
-    final worldview = _worldviewGeneration;
     isGeometryLoading = true;
     geometryError = null;
     bool isCurrent() =>
         !_disposed &&
         !_activating &&
-        worldview == _worldviewGeneration &&
         selection == _selectionGeneration &&
         selectedId == id;
-    _geometryRead =
-        Future.sync(() async {
-          if (repair) {
-            await _repairGeometry();
-          } else if (_geometryRepair case final pending?) {
-            await pending;
-          }
-          if (!isCurrent()) return null;
-          return _loadGeometry?.call(id) ??
-              achievement.regionGeometry(entityId: id);
-        }).then(
-          (result) {
-            if (!isCurrent()) return;
-            isGeometryLoading = false;
-            if (result != null &&
-                result.entityId == id &&
-                result.worldview == worldviewManager.currentWorldview) {
-              outline = result;
-              _cachedGeometry = result;
-              cameraRevision++;
-            } else {
-              outline = null;
-            }
-            notifyListeners();
-          },
-          onError: (Object error) {
-            if (!isCurrent()) return;
-            isGeometryLoading = false;
-            geometryError = error;
-            notifyListeners();
-          },
-        );
+    try {
+      if (repair) {
+        await _repairGeometry();
+      } else if (_geometryRepair case final pending?) {
+        await pending;
+      }
+      if (!isCurrent()) return;
+      final result =
+          await (_loadGeometry?.call(id) ??
+              achievement.regionGeometry(entityId: id));
+      if (!isCurrent()) return;
+      if (result != null &&
+          result.entityId == id &&
+          result.worldview == worldviewManager.currentWorldview) {
+        outline = result;
+        cameraRevision++;
+      } else {
+        outline = null;
+      }
+    } catch (error) {
+      if (!isCurrent()) return;
+      geometryError = error;
+    }
+    isGeometryLoading = false;
+    notifyListeners();
   }
 
-  void _loadStage() {
+  Future<void> _loadStage() async {
     final stage = ++_stageGeneration;
-    final worldview = _worldviewGeneration;
     listError = null;
     isLoading = !_activating;
     if (_activating) return;
     final parent = _parent;
-    final data = parent != null && _selectFirstChild
-        ? previewChildren(parent)
-        : Future.sync(
-            () => parent == null ? _loadRoot() : _loadChildren(parent),
-          ).then(_rank);
-    data.then(
-      (result) {
-        if (_disposed ||
-            _activating ||
-            stage != _stageGeneration ||
-            worldview != _worldviewGeneration) {
-          return;
-        }
-        hasRegionStats = result.hasStats;
-        rows = sortMode == AchievementRegionSort.area
-            ? result.unlocked
-            : _rank(result.unlocked, sortMode).unlocked;
-        isLoading = false;
-        if (parent == null && _awaitingInitialRoot || _selectFirstChild) {
-          final preferred = parent == null ? _preferredRoot : null;
-          _awaitingInitialRoot = false;
-          _selectFirstChild = false;
-          if (rows.isNotEmpty) {
-            _select(
-              preferred != null && rows.containsKey(preferred)
-                  ? preferred
-                  : rows.keys.first,
-            );
-            return;
-          }
-        }
-        notifyListeners();
-      },
-      onError: (Object error) {
-        if (_disposed ||
-            _activating ||
-            stage != _stageGeneration ||
-            worldview != _worldviewGeneration) {
-          return;
-        }
-        isLoading = false;
-        listError = error;
-        notifyListeners();
-      },
-    );
+    bool isCurrent() => !_disposed && stage == _stageGeneration;
+    final RegionCardRows result;
+    try {
+      result = parent == null
+          ? _rank(await _loadRoot())
+          : await previewChildren(parent);
+    } catch (error) {
+      if (!isCurrent()) return;
+      listError = error;
+      isLoading = false;
+      notifyListeners();
+      return;
+    }
+    if (!isCurrent()) return;
+    hasRegionStats = result.hasStats;
+    rows = sortMode == AchievementRegionSort.area
+        ? result.unlocked
+        : _rank(result.unlocked, sortMode).unlocked;
+    isLoading = false;
+    if (_selectAfterLoad) {
+      _selectAfterLoad = false;
+      if (rows.isNotEmpty) {
+        final preferred = parent == null ? _preferredRoot : null;
+        _select(
+          preferred != null && rows.containsKey(preferred)
+              ? preferred
+              : rows.keys.first,
+        );
+        return;
+      }
+    }
+    notifyListeners();
   }
 
   void retryList() {
-    if (_activating) return;
+    if (_activating || listError == null) return;
     _preview = null;
     _loadStage();
     notifyListeners();
@@ -433,7 +367,6 @@ class AchievementRegionExplorerController extends ChangeNotifier {
 
   void _onActivation(bool activating) {
     if (_disposed) return;
-    _worldviewGeneration++;
     _stageGeneration++;
     _activating = activating;
     if (activating) {
@@ -444,7 +377,6 @@ class AchievementRegionExplorerController extends ChangeNotifier {
       sortMode = AchievementRegionSort.area;
       listError = null;
       isLoading = false;
-      restoredScrollOffset = null;
       _clearSelection();
       initialCameraRevision++;
       notifyListeners();

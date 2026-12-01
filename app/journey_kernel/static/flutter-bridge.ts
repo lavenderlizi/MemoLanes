@@ -46,7 +46,6 @@ interface AchievementRegionCommand {
   revision: number;
   featureGeoJson: string | null;
   bounds: MapBounds | null;
-  panBounds?: MapBounds | null;
   frameGlobe?: boolean;
   padding: MapPadding;
   view: MapView | null;
@@ -373,16 +372,6 @@ export class FlutterBridge {
           if (!command.restore) this.suppressViewPush = false;
         }
         const { featureGeoJson, revision, bounds, padding, view } = command;
-        const limit = command.panBounds;
-        this.mapController.setRegionPanBounds(
-          limit
-            ? new maplibregl.LngLatBounds(
-                [limit.west, limit.south],
-                [limit.east, limit.north],
-              )
-            : null,
-          padding,
-        );
         if (featureGeoJson !== drawnFeature) {
           // A partial drawing failure must not make the next request skip drawing.
           drawnFeature = undefined;
