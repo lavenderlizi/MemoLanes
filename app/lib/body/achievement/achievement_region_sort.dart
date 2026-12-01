@@ -1,12 +1,25 @@
-enum AchievementRegionSort { area, coverage }
+double regionUnlockFraction(double visited, double total) =>
+    total > 0 ? (visited / total).clamp(0.0, 1.0).toDouble() : 0;
 
-/// Area ranking uses the list's km² doubles, then its region sort key.
-int compareAchievementRegionArea({
-  required double aVisitedKm2,
-  required String aSortKey,
-  required double bVisitedKm2,
-  required String bSortKey,
-}) {
-  final area = bVisitedKm2.compareTo(aVisitedKm2);
-  return area != 0 ? area : aSortKey.compareTo(bSortKey);
+enum AchievementRegionSort {
+  area,
+  coverage;
+
+  int compare({
+    required double aVisited,
+    required double aTotal,
+    required String aSortKey,
+    required double bVisited,
+    required double bTotal,
+    required String bSortKey,
+  }) {
+    final order = switch (this) {
+      area => bVisited.compareTo(aVisited),
+      coverage => regionUnlockFraction(
+        bVisited,
+        bTotal,
+      ).compareTo(regionUnlockFraction(aVisited, aTotal)),
+    };
+    return order != 0 ? order : aSortKey.compareTo(bSortKey);
+  }
 }

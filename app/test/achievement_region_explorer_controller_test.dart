@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
+import 'package:memolanes/body/achievement/achievement_region_sort.dart';
 import 'package:memolanes/src/rust/achievement/region.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
@@ -38,27 +39,34 @@ class Fixture {
     },
   );
 
-  AchievementRegionExplorerController controller() =>
-      AchievementRegionExplorerController(
-        worldviewManager: manager,
-        loadRoot: () {
-          final pending = Completer<Map<GeoEntityId, RegionEntity>>();
-          rootPending.add(pending);
-          return pending.future;
-        },
-        loadChildren: (id) {
-          expect(id, b);
-          final pending = Completer<Map<GeoEntityId, RegionEntity>>();
-          childPending.add(pending);
-          return pending.future;
-        },
-        loadGeometry: (id) {
-          geometryRequests.add(id);
-          final pending = Completer<RegionGeometry?>();
-          geometryPending[id] = pending;
-          return pending.future;
-        },
-      );
+  AchievementRegionExplorerController controller({
+    Future<List<GeoEntityId>> Function({
+          required double lng,
+          required double lat,
+        })
+        locate =
+        regionPathAt,
+  }) => AchievementRegionExplorerController(
+    worldviewManager: manager,
+    locate: locate,
+    loadRoot: () {
+      final pending = Completer<Map<GeoEntityId, RegionEntity>>();
+      rootPending.add(pending);
+      return pending.future;
+    },
+    loadChildren: (id) {
+      expect(id, b);
+      final pending = Completer<Map<GeoEntityId, RegionEntity>>();
+      childPending.add(pending);
+      return pending.future;
+    },
+    loadGeometry: (id) {
+      geometryRequests.add(id);
+      final pending = Completer<RegionGeometry?>();
+      geometryPending[id] = pending;
+      return pending.future;
+    },
+  );
 
   Future<void> initialize() async {
     final init = manager.initialize();
@@ -88,6 +96,99 @@ class _PendingGeometryApi implements RustLibApi {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('foreign map picks survive a loading child and replace the root selection in one fit', () async {
+    final f = Fixture();
+    await f.initialize();
+    final lookups = <Completer<List<GeoEntityId>>>[];
+    final c = f.controller(
+      locate: ({required lng, required lat}) {
+        final reply = Completer<List<GeoEntityId>>();
+        lookups.add(reply);
+        return reply.future;
+      },
+    );
+    addTearDown(c.dispose);
+    c.openRoot(initialSelection: b);
+    f.rootPending.last.complete(f.root);
+    await flush();
+    f.geometryPending[b]!.complete(geometry(b));
+    await flush();
+    c.changeSort(AchievementRegionSort.coverage);
+    c.drillInto(b, 0, selectFirstChild: true);
+    const locked = GeoEntityId(field0: 77);
+    for (final path in [
+      <GeoEntityId>[],
+      [locked],
+      [locked, b],
+    ]) {
+      final pending = c.selectAt(lng: 10, lat: 10);
+      lookups.last.complete(path);
+      await pending;
+      expect(c.depth, 1);
+    }
+    final stale = c.selectAt(lng: 10, lat: 10);
+    final firstLookup = lookups.last;
+    final pick = c.selectAt(lng: -120, lat: 38);
+    f.childPending.last.complete(f.child);
+    await flush();
+    expect(c.selectedId, leaf);
+    final revision = c.cameraRevision;
+    lookups.last.complete([locked, a]);
+    await pick;
+    expect(c.depth, 0);
+    expect(c.selectedId, a);
+    expect(c.sortMode, AchievementRegionSort.coverage);
+    expect(c.outline, isNull);
+    expect(c.cameraRevision, revision);
+    firstLookup.complete([leaf, b]);
+    await stale;
+    f.geometryPending[leaf]!.complete(geometry(leaf));
+    f.geometryPending[a]!.complete(geometry(a));
+    await flush();
+    expect(c.outline?.entityId, a);
+    expect(c.cameraRevision, revision + 1);
+    expect(f.geometryRequests, [b, leaf, a]);
+    expect(c.canGoBack, isFalse);
+
+    final beforeCardPick = c.selectAt(lng: -120, lat: 38);
+    c.select(b);
+    lookups.last.complete([a]);
+    await beforeCardPick;
+    expect(c.selectedId, b);
+    f.geometryPending[b]!.complete(geometry(b));
+    await flush();
+  });
+
+  test('browsing the ranking preserves the camera across loading, sorting and a late selection', () async {
+    final f = Fixture();
+    await f.initialize();
+    final c = f.controller();
+    addTearDown(c.dispose);
+    c.openRoot(selectFirst: false);
+    c.changeSort(AchievementRegionSort.coverage);
+    f.rootPending.last.completeError(StateError('root failed'));
+    await flush();
+    c.retryList();
+    f.rootPending.last.complete({
+      a: row('A', area: 20, total: 200),
+      b: row('B', area: 10, total: 10),
+      leaf: row('Locked', area: 0),
+    });
+    await flush();
+    expect(c.rows.keys, [b, a]);
+    c.changeSort(AchievementRegionSort.area);
+    expect(c.rows.keys, [a, b]);
+    expect(c.selectedId, isNull);
+    expect(f.geometryRequests, isEmpty);
+    c.select(b);
+    c.showCountryRanking();
+    f.geometryPending[b]!.complete(geometry(b));
+    await flush();
+    expect(c.selectedId, isNull);
+    expect(c.outline, isNull);
+    expect(c.cameraRevision, 0);
+  });
 
   test(
     'initial root selects the first displayed Area rank and fits once',

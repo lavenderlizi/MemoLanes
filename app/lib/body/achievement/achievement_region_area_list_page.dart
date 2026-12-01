@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -57,83 +55,25 @@ class AchievementRegionAreaListItem {
   FormattedArea formattedArea(BuildContext context) =>
       formatArea(context, visitedKm2, fractionDigits: _areaFractionDigits);
 
+  RegionUnlockInfo unlockInfo(BuildContext context) {
+    final visited = formattedArea(context);
+    final total = formatArea(
+      context,
+      totalKm2,
+      fractionDigits: _areaFractionDigits,
+    );
+    return (
+      name: name,
+      visitedArea: '${visited.value} ${visited.unit}',
+      totalArea: '${total.value} ${total.unit}',
+      coverage: coverageText,
+    );
+  }
+
   String get coverageText =>
       formatPercent(progress, fractionDigits: _coverageFractionDigits);
 
-  double get progress {
-    if (totalKm2 <= 0) return 0;
-    return (visitedKm2 / totalKm2).clamp(0, 1).toDouble();
-  }
-}
-
-class AchievementRegionAreaSummary extends StatelessWidget {
-  const AchievementRegionAreaSummary({super.key, required this.item});
-
-  final AchievementRegionAreaListItem item;
-
-  static const _nameStyle = AppTypography.itemTitle;
-  static const _statsStyle = AppTypography.caption;
-  static const _flagSize = 28.0;
-  static const _padding = EdgeInsets.fromLTRB(16, 4, 16, 10);
-
-  static double heightFor(TextScaler scaler) {
-    double lineHeight(TextStyle style) =>
-        (scaler.scale(style.fontSize!) * style.height!).ceilToDouble();
-    return math.max(
-          _flagSize,
-          math.max(lineHeight(_nameStyle), lineHeight(_statsStyle)),
-        ) +
-        _padding.vertical;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final area = item.formattedArea(context);
-    final statsStyle = _statsStyle.copyWith(
-      color: context.appColors.mutedInkColor,
-    );
-    return Padding(
-      padding: _padding,
-      child: LayoutBuilder(
-        builder: (context, constraints) => Row(
-          spacing: 8,
-          children: [
-            if (item.flagCountryCode case final code?)
-              ExcludeSemantics(
-                child: AchievementCountryFlagBadge(
-                  countryCode: code,
-                  size: _flagSize,
-                  flagSize: 24,
-                ),
-              ),
-            Expanded(
-              child: Text(
-                item.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _nameStyle.copyWith(color: context.appColors.inkColor),
-              ),
-            ),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .55),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerEnd,
-                child: Row(
-                  spacing: 6,
-                  children: [
-                    Text('${area.value} ${area.unit}', style: statsStyle),
-                    ExcludeSemantics(child: Text('·', style: statsStyle)),
-                    Text(item.coverageText, style: statsStyle),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  double get progress => regionUnlockFraction(visitedKm2, totalKm2);
 }
 
 class AchievementRegionAreaListPage extends StatelessWidget {
@@ -224,7 +164,7 @@ class _AchievementRegionAreaListContentState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _RegionAreaSortControl(
+        AchievementRegionSortControl(
           value: _sortMode,
           onChanged:
               widget.onSortChanged ??
@@ -235,7 +175,7 @@ class _AchievementRegionAreaListContentState
           useSafeArea: false,
           children: [
             for (final item in items)
-              _RegionAreaListTile(
+              AchievementRegionAreaListTile(
                 item: item,
                 showIcon: widget.showIcons,
                 reserveChevronSpace: reserveChevronSpace,
@@ -251,36 +191,26 @@ class _AchievementRegionAreaListContentState
     List<AchievementRegionAreaListItem> items,
   ) {
     final sorted = [...items];
-    sorted.sort((a, b) {
-      return switch (_sortMode) {
-        AchievementRegionSort.area => compareAchievementRegionArea(
-          aVisitedKm2: a.visitedKm2,
-          aSortKey: a.sortKey,
-          bVisitedKm2: b.visitedKm2,
-          bSortKey: b.sortKey,
-        ),
-        AchievementRegionSort.coverage => _compareWithSortKeyFallback(
-          b.progress.compareTo(a.progress),
-          a,
-          b,
-        ),
-      };
-    });
+    sorted.sort(
+      (a, b) => _sortMode.compare(
+        aVisited: a.visitedKm2,
+        aTotal: a.totalKm2,
+        aSortKey: a.sortKey,
+        bVisited: b.visitedKm2,
+        bTotal: b.totalKm2,
+        bSortKey: b.sortKey,
+      ),
+    );
     return sorted;
-  }
-
-  int _compareWithSortKeyFallback(
-    int primary,
-    AchievementRegionAreaListItem a,
-    AchievementRegionAreaListItem b,
-  ) {
-    if (primary != 0) return primary;
-    return a.sortKey.compareTo(b.sortKey);
   }
 }
 
-class _RegionAreaSortControl extends StatelessWidget {
-  const _RegionAreaSortControl({required this.value, required this.onChanged});
+class AchievementRegionSortControl extends StatelessWidget {
+  const AchievementRegionSortControl({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
 
   final AchievementRegionSort value;
   final ValueChanged<AchievementRegionSort> onChanged;
@@ -325,18 +255,21 @@ class _RegionAreaSortControl extends StatelessWidget {
   }
 }
 
-class _RegionAreaListTile extends StatelessWidget {
-  const _RegionAreaListTile({
+class AchievementRegionAreaListTile extends StatelessWidget {
+  const AchievementRegionAreaListTile({
+    super.key,
     required this.item,
     required this.showIcon,
-    required this.reserveChevronSpace,
-    required this.selectOnMap,
+    this.reserveChevronSpace = false,
+    this.selectOnMap = true,
+    this.rank,
   });
 
   final AchievementRegionAreaListItem item;
   final bool showIcon;
   final bool reserveChevronSpace;
   final bool selectOnMap;
+  final int? rank;
 
   @override
   Widget build(BuildContext context) {
@@ -356,6 +289,22 @@ class _RegionAreaListTile extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (rank != null) ...[
+            SizedBox(
+              width: 26,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '$rank',
+                  style: AppTypography.label.copyWith(
+                    color: context.appColors.mutedInkColor,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
           if (showIcon) ...[
             item.flagCountryCode == null
                 ? Container(

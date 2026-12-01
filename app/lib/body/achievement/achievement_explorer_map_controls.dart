@@ -12,9 +12,11 @@ class AchievementExplorerMapControls extends StatelessWidget {
     super.key,
     required this.region,
     required this.readAttribution,
+    this.showLayers = true,
   });
 
   final Rect region;
+  final bool showLayers;
   final Future<String?> Function()? readAttribution;
 
   @override
@@ -24,6 +26,7 @@ class AchievementExplorerMapControls extends StatelessWidget {
     final vertical = region.height >= layer + attribution + 24;
     final gap = math.min(12.0, math.max(0.0, (region.width - layer) / 2));
     final showLayer =
+        showLayers &&
         region.width >= layer &&
         region.height >= layer &&
         (readAttribution == null ||

@@ -11,6 +11,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:memolanes/app_bootstrap.dart';
 import 'package:memolanes/body/achievement/achievement_body.dart'
     deferred as achievement;
@@ -20,6 +21,8 @@ import 'package:memolanes/body/map/screenshot/system_screenshot_listener.dart';
 import 'package:memolanes/body/settings/settings_body.dart'
     deferred as settings;
 import 'package:memolanes/common/achievement_stats_store.dart';
+import 'package:memolanes/common/component/base_map_webview.dart'
+    show MapCoordinate;
 import 'package:memolanes/common/app_theme_controller.dart';
 import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
@@ -33,6 +36,8 @@ import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/utils/nav_helper.dart';
 import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/loading_manager.dart';
+import 'package:memolanes/common/service/location/last_known_location.dart';
+import 'package:memolanes/src/rust/api/achievement.dart' show GeoEntityId;
 import 'package:provider/provider.dart';
 
 void main() async {
@@ -182,6 +187,8 @@ class MyHomePage extends StatefulWidget {
 class _MyHomePageState extends State<MyHomePage> {
   int _selectedIndex = 0;
   bool _explorerOpen = false;
+  GeoEntityId? _initialCountry;
+  int _navigationRequest = 0;
   final _sharedMap = SharedMapController();
   final _explorerKey = GlobalKey<AchievementRegionExplorerState>();
   final _explorerViewportKey = GlobalKey();
@@ -221,16 +228,81 @@ class _MyHomePageState extends State<MyHomePage> {
     setState(() => _hasMapAttribution = available);
   }
 
-  void _selectTab(int index) {
-    if (index == _selectedIndex ||
-        GlobalLoadingManager.instance.isNavigationBlocked) {
-      return;
-    }
+  Future<void> _selectTab(int index) async {
+    if (GlobalLoadingManager.instance.isNavigationBlocked) return;
+    final request = ++_navigationRequest;
+    if (index == _selectedIndex) return;
     if (_selectedIndex == 2 && !_journeys.leave()) return;
+    if (index == 3) {
+      final gps = context.read<GpsManager>();
+      final position = gps.latestPosition ?? gps.lastKnownPosition;
+      final home = await _sharedMap.readHomeView();
+      if (!mounted || request != _navigationRequest) return;
+      _sharedMap.returnView = home;
+      _sharedMap.overviewMoved = false;
+      _sharedMap.fitOverviewGlobe = true;
+      _sharedMap.overviewView = (
+        lng: position?.longitude ?? home?.lng ?? 0,
+        lat: position?.latitude ?? home?.lat ?? 0,
+        zoom: 0,
+      );
+      _sharedMap.overviewRevision++;
+      if (position == null) unawaited(_locateGlobe(request));
+    } else if (_selectedIndex == 3) {
+      _sharedMap.clearExplorer();
+      _sharedMap.achievementRenderer = null;
+    }
     setState(() {
       _selectedIndex = index;
       _recordMapOnly = false;
     });
+  }
+
+  Future<void> _locateGlobe(int request) async {
+    bool canCenter() =>
+        mounted &&
+        request == _navigationRequest &&
+        _selectedIndex == 3 &&
+        !_explorerOpen &&
+        !_sharedMap.overviewMoved &&
+        !GlobalLoadingManager.instance.isNavigationBlocked;
+    void center(double lng, double lat) {
+      if (!canCenter()) return;
+      setState(() {
+        _sharedMap.overviewView = (lng: lng, lat: lat, zoom: 0);
+        _sharedMap.overviewRevision++;
+      });
+    }
+
+    try {
+      final permission = await Geolocator.checkPermission();
+      if (!canCenter() ||
+          (permission != LocationPermission.always &&
+              permission != LocationPermission.whileInUse)) {
+        return;
+      }
+      final cached = await getLastKnownLocation();
+      if (cached != null) center(cached.longitude, cached.latitude);
+      if (!canCenter()) return;
+      final fix = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.low,
+          timeLimit: Duration(seconds: 5),
+        ),
+      );
+      if (cached == null ||
+          Geolocator.distanceBetween(
+                cached.latitude,
+                cached.longitude,
+                fix.latitude,
+                fix.longitude,
+              ) >
+              10000) {
+        center(fix.longitude, fix.latitude);
+      }
+    } catch (error) {
+      log.info('Achievement globe location unavailable: $error');
+    }
   }
 
   void _toggleRecordMapOnly() {
@@ -302,13 +374,14 @@ class _MyHomePageState extends State<MyHomePage> {
 
   /// Tabs 0, 1 and 2 share one MapBody and only switch its overlay. This keeps
   /// the current map position while moving between Record, Timeline and
-  /// Journeys. Tabs 3 and 4 are separate pages.
+  /// Journeys. Achievements supplies its own camera and overlay on the same map.
   Widget _buildPageContent({
     required double topSafeArea,
     required double bottomSafeArea,
   }) {
     _sharedMap.recordActive = _selectedIndex <= 2 && !_explorerOpen;
     _sharedMap.explorerActive = _explorerOpen;
+    _sharedMap.overviewActive = _selectedIndex == 3 && !_explorerOpen;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -338,9 +411,12 @@ class _MyHomePageState extends State<MyHomePage> {
 
   Widget _buildExplorer() => AchievementRegionExplorer(
     key: _explorerKey,
+    initialCountry: _initialCountry,
+    readMap: () => _sharedMap.mapKey.currentState,
     onClose: _closeExplorer,
     controlsBuilder: (context, region) => AchievementExplorerMapControls(
       region: region,
+      showLayers: false,
       readAttribution: _hasMapAttribution
           ? () async =>
                 await _sharedMap.mapKey.currentState?.getMapAttribution()
@@ -369,6 +445,7 @@ class _MyHomePageState extends State<MyHomePage> {
               featureGeojson: target.featureGeojson,
               flyToBounds: target.flyToBounds,
               flyToView: target.flyToView,
+              panBounds: target.panBounds,
               boundsPadding: EdgeInsets.fromLTRB(
                 rect.left + target.boundsPadding.left,
                 rect.top + target.boundsPadding.top,
@@ -384,15 +461,26 @@ class _MyHomePageState extends State<MyHomePage> {
     ),
   );
 
-  Future<void> _openExplorer() async {
-    final returnView = await _sharedMap.readHomeView();
-    if (!mounted || _selectedIndex != 3 || _explorerOpen) return;
-    _sharedMap.returnView = returnView;
-    setState(() => _explorerOpen = true);
+  Future<void> _openExplorer([GeoEntityId? country]) async {
+    final request = _navigationRequest;
+    if (_sharedMap.overviewMoved) {
+      final view = await _sharedMap.mapKey.currentState
+          ?.getCurrentMapView()
+          .timeout(const Duration(milliseconds: 500), onTimeout: () => null);
+      if (!mounted || request != _navigationRequest || _explorerOpen) return;
+      if (view != null) {
+        _sharedMap.overviewView = view;
+        _sharedMap.fitOverviewGlobe = false;
+      }
+    }
+    _sharedMap.overviewMoved = true;
+    setState(() {
+      _initialCountry = country;
+      _explorerOpen = true;
+    });
   }
 
   void _closeExplorer() {
-    _sharedMap.clearExplorer();
     setState(() => _explorerOpen = false);
   }
 
@@ -406,8 +494,9 @@ class _MyHomePageState extends State<MyHomePage> {
         _achievementLib ??= achievement.loadLibrary(),
         () => achievement.AchievementBody(
           onOpenExplorer: _openExplorer,
-          topSafeArea: topSafeArea,
-          bottomSafeArea: bottomSafeArea,
+          onOpenCountry: _openExplorer,
+          sharedMap: _sharedMap,
+          attribution: _hasMapAttribution ? _mapCopyrightButton() : null,
         ),
       ),
       4 => _buildDeferredBody(
@@ -430,17 +519,20 @@ class _MyHomePageState extends State<MyHomePage> {
         await _handleOnPop();
       },
       child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: _selectedIndex <= 2
+        value: _selectedIndex <= 3
             ? AppTheme.mapSystemOverlayStyle(Theme.of(context))
             : Theme.of(context).appBarTheme.systemOverlayStyle!,
         child: AppNavigationShell(
           bodyBuilder: _buildPageContent,
-          retainedMap: SharedMapHost(controller: _sharedMap),
+          retainedMap: SharedMapHost(
+            controller: _sharedMap,
+            onRegionTap: _explorerOpen ? _onRegionTap : null,
+          ),
           fullBleedOverlay: _explorerOpen ? _buildExplorer() : null,
-          mapVisible: _selectedIndex <= 2 || _explorerOpen,
+          mapVisible: _selectedIndex <= 3,
           navigationVisible: _journeys.appChromeVisible && !_recordMapOnly,
           animateNavigationVisibility: _selectedIndex == 0,
-          contentMode: _selectedIndex > 2
+          contentMode: _selectedIndex > 3
               ? AppNavigationContentMode.inset
               : AppNavigationContentMode.fullBleed,
           navigationBuilder: (context, {required axis}) => BottomNavBar(
@@ -451,15 +543,20 @@ class _MyHomePageState extends State<MyHomePage> {
                 .watch<UpdateNotifier>()
                 .hasUpdateNotification,
           ),
-          bottomTrailingOverlay:
-              (_selectedIndex <= 2 || _explorerOpen) && _hasMapAttribution
-              ? MapCopyrightButton(
-                  readAttribution: () async =>
-                      await _mapBodyKey.currentState?.getMapAttribution(),
-                )
+          bottomTrailingOverlay: _selectedIndex <= 2 && _hasMapAttribution
+              ? _mapCopyrightButton()
               : null,
         ),
       ),
     );
   }
+
+  void _onRegionTap(MapCoordinate point) {
+    _explorerKey.currentState?.selectAt(point);
+  }
+
+  Widget _mapCopyrightButton() => MapCopyrightButton(
+    readAttribution: () async =>
+        await _sharedMap.mapKey.currentState?.getMapAttribution(),
+  );
 }

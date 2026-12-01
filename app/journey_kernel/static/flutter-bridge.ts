@@ -46,6 +46,8 @@ interface AchievementRegionCommand {
   revision: number;
   featureGeoJson: string | null;
   bounds: MapBounds | null;
+  panBounds?: MapBounds | null;
+  frameGlobe?: boolean;
   padding: MapPadding;
   view: MapView | null;
 }
@@ -80,6 +82,7 @@ declare global {
     ) => void;
     getCurrentMapView?: () => string;
     captureMapScreenshot?: () => Promise<string>;
+    captureAchievementGlobe?: () => Promise<string>;
     getMapAttribution?: () => string | null;
     refreshMapData?: () => Promise<boolean | null>;
     flyToBounds?: (bounds: MapBounds, padding: MapPadding) => boolean;
@@ -281,8 +284,25 @@ export class FlutterBridge {
       tapLease = lease;
       stopObservingTaps?.();
       stopObservingTaps = enabled
-        ? observeSingleMapTap(this.map, () => {
-            window.onMapTap?.postMessage(JSON.stringify({ document, lease }));
+        ? observeSingleMapTap(this.map, (event) => {
+            const rect = this.map.getCanvas().getBoundingClientRect();
+            const point = new maplibregl.Point(
+              event.clientX - rect.left,
+              event.clientY - rect.top,
+            );
+            const coordinate = this.map.unproject(point);
+            // Outside a globe, unproject returns the nearest horizon point.
+            const onSurface = point.dist(this.map.project(coordinate)) < 2;
+            return () =>
+              window.onMapTap?.postMessage(
+                JSON.stringify({
+                  document,
+                  lease,
+                  ...(onSurface
+                    ? { lng: coordinate.lng, lat: coordinate.lat }
+                    : {}),
+                }),
+              );
           })
         : undefined;
     };
@@ -353,6 +373,16 @@ export class FlutterBridge {
           if (!command.restore) this.suppressViewPush = false;
         }
         const { featureGeoJson, revision, bounds, padding, view } = command;
+        const limit = command.panBounds;
+        this.mapController.setRegionPanBounds(
+          limit
+            ? new maplibregl.LngLatBounds(
+                [limit.west, limit.south],
+                [limit.east, limit.north],
+              )
+            : null,
+          padding,
+        );
         if (featureGeoJson !== drawnFeature) {
           // A partial drawing failure must not make the next request skip drawing.
           drawnFeature = undefined;
@@ -386,7 +416,9 @@ export class FlutterBridge {
             pendingFit = { owner, revision, bounds, padding };
             finishPendingFit();
           } else if (view) {
-            window.flyToView!(view);
+            if (command.frameGlobe)
+              this.mapController.flyToGlobe(view.lng, view.lat);
+            else window.flyToView!(view);
             fittedRevision = revision;
             fittedOwner = owner;
           }
@@ -428,6 +460,12 @@ export class FlutterBridge {
     // Refresh map data - allows Flutter to trigger a data refresh
     window.refreshMapData = () => this.mapController.refreshMapData();
     window.captureMapScreenshot = () => this.mapController.captureScreenshot();
+    window.captureAchievementGlobe = () => {
+      const owner = this.cameraOwner;
+      return this.mapController.captureAchievementGlobe(
+        () => this.cameraOwner === owner,
+      );
+    };
 
     // Focus a journey within the visible area above its Flutter detail card.
     window.flyToBounds = (bounds, padding) => {

@@ -35,6 +35,13 @@ extension RegionEntityDisplay on RegionEntity {
   }
 }
 
+typedef RegionUnlockInfo = ({
+  String name,
+  String visitedArea,
+  String totalArea,
+  String coverage,
+});
+
 class FormattedArea {
   const FormattedArea({required this.value, required this.unit});
 

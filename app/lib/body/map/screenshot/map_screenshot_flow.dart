@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/achievement/shared/achievement_common.dart'
+    show RegionUnlockInfo;
 import 'package:memolanes/body/map/screenshot/screenshot_preview_page.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/loading_manager.dart';
@@ -16,6 +18,8 @@ Future<void> showMapScreenshotPreview(
   required bool Function() isActive,
   DateTimeRange? timeRange,
   JourneyHeader? journey,
+  String? globeAreaCaption,
+  RegionUnlockInfo? regionUnlock,
 }) async {
   final loading = GlobalLoadingManager.instance;
   if (loading.isLoading || loading.isNavigationBlocked) {
@@ -28,7 +32,9 @@ Future<void> showMapScreenshotPreview(
     final screenshot = await loading.runWithLoading(() async {
       if (!context.mounted || !isActive()) return null;
       if (map == null) throw StateError('Map is unavailable');
-      final frame = await map.captureScreenshot();
+      final frame = await map.captureScreenshot(
+        globePair: globeAreaCaption != null,
+      );
       final image = await decodeScreenshot(frame.png);
       mapImage = image;
       return (image: image, logicalSize: frame.logicalSize);
@@ -40,6 +46,8 @@ Future<void> showMapScreenshotPreview(
         logicalSize: screenshot.logicalSize,
         timeRange: timeRange,
         journey: journey,
+        globeAreaCaption: globeAreaCaption,
+        regionUnlock: regionUnlock,
       ),
     );
     final saved = await Navigator.of(context).push(route);

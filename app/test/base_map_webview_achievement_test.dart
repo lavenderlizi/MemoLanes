@@ -487,6 +487,75 @@ void main() {
   );
 
   testWidgets(
+    'opening the country ranking keeps the globe renderer and only fits a picked country',
+    (tester) async {
+      final fixture = _Fixture(tester);
+      final tracks = _Renderer();
+      final shared = SharedMapController()
+        ..recordActive = false
+        ..overviewActive = true
+        ..overviewView = (lng: 122.0, lat: 29.0, zoom: 1.0)
+        ..achievementRenderer = tracks;
+      addTearDown(shared.dispose);
+      shared.publishRecord(
+        BaseMapWebview(
+          mapRendererProxy: fixture.defaultRenderer,
+          styleStore: fixture.styles,
+        ),
+      );
+      await tester.pumpWidget(
+        ChangeNotifierProvider<GpsManager>.value(
+          value: fixture.gps,
+          child: MaterialApp(
+            home: SharedMapHost(controller: shared, onRegionTap: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await fixture.connect();
+      final original = shared.mapKey.currentState;
+      fixture.controller.commands.clear();
+      shared.overviewActive = false;
+      shared.explorerActive = true;
+      shared.publishExplorer((
+        featureGeojson: null,
+        flyToBounds: null,
+        flyToView: null,
+        panBounds: null,
+        boundsPadding: const EdgeInsets.only(bottom: 300),
+        cameraRevision: 1,
+      ));
+      await tester.pumpAndSettle();
+      final open = fixture.controller.commands.single;
+      expect(open['view'], isNull);
+      expect(open['bounds'], isNull);
+      expect(open['frameGlobe'], isNull);
+      final map = tester.widget<BaseMapWebview>(find.byType(BaseMapWebview));
+      expect(map.mapRendererProxy, same(tracks));
+      expect(map.onCoordinateTap, isNotNull);
+      shared.publishExplorer((
+        featureGeojson: _b,
+        flyToBounds: _boundsB,
+        flyToView: null,
+        panBounds: null,
+        boundsPadding: const EdgeInsets.only(bottom: 160),
+        cameraRevision: 2,
+      ));
+      await tester.pumpAndSettle();
+      expect(
+        fixture.controller.commands.where(
+          (command) => command['bounds'] != null,
+        ),
+        hasLength(1),
+      );
+      expect(fixture.controller.commands.last['featureGeoJson'], _b);
+      expect(shared.mapKey.currentState, same(original));
+      expect(fixture.platform.platformViews, 1);
+      expect(fixture.controller.documentLoads, 1);
+    },
+  );
+
+  testWidgets(
     'hidden attribution is lifecycle state retained on Explorer activation and reset on reload',
     (tester) async {
       final fixture = _Fixture(tester);
@@ -701,6 +770,7 @@ void main() {
       final fit = fixture.holdNextAcknowledgment();
       shared.publishExplorer((
         featureGeojson: _a,
+        panBounds: null,
         flyToBounds: _boundsA,
         flyToView: null,
         boundsPadding: const EdgeInsets.all(24),

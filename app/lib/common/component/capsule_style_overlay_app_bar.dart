@@ -14,8 +14,11 @@ class CapsuleStyleOverlayAppBar extends StatelessWidget {
     this.onMoreTap,
     this.moreMenuContent,
     this.moreIcon,
+    this.trailing,
     this.showOnlyBackButton = false,
     this.surfaceStyle = CapsuleBarSurfaceStyle.solid,
+    this.foregroundColor,
+    this.passThroughBackground = false,
   });
 
   final String? title;
@@ -24,8 +27,13 @@ class CapsuleStyleOverlayAppBar extends StatelessWidget {
   final VoidCallback? onMoreTap;
   final Widget? moreMenuContent;
   final Widget? moreIcon;
+  final Widget? trailing;
   final bool showOnlyBackButton;
   final CapsuleBarSurfaceStyle surfaceStyle;
+  final Color? foregroundColor;
+
+  /// Leave the space between the floating controls available for map gestures.
+  final bool passThroughBackground;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +50,8 @@ class CapsuleStyleOverlayAppBar extends StatelessWidget {
       onMoreTap: onMoreTap,
       moreMenuContent: moreMenuContent,
       moreIcon: moreIcon,
-      foregroundColor: context.appColors.inkColor,
+      trailing: trailing,
+      foregroundColor: foregroundColor ?? context.appColors.inkColor,
       pillColor: context.appColors.surfaceColor,
       subtitleFg: context.appColors.mutedInkColor,
       surfaceStyle: surfaceStyle,
@@ -58,7 +67,7 @@ class CapsuleStyleOverlayAppBar extends StatelessWidget {
                 topInset +
                 CapsuleBarConstants.barContentHeight +
                 CapsuleBarConstants.barBottomInset,
-            color: Colors.transparent,
+            color: passThroughBackground ? null : Colors.transparent,
             child: MediaQuery.removePadding(
               context: context,
               removeLeft: true,

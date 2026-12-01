@@ -3,13 +3,12 @@ import 'dart:math' as math;
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/achievement/achievement_region_list_page.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/constants/app_typography.dart';
-import 'package:memolanes/utils/nav_helper.dart';
+import 'package:memolanes/src/rust/api/achievement.dart' show GeoEntityId;
 import 'package:provider/provider.dart';
 
 // Preserve a readable flag/name item in the space supplied by OptionCard.
@@ -26,9 +25,14 @@ const _countryNameSlotHeight = 30.0;
 const _countryNameWidthFactor = 0.9;
 
 class AchievementCountriesCard extends StatelessWidget {
-  const AchievementCountriesCard({super.key, required this.onOpenExplorer});
+  const AchievementCountriesCard({
+    super.key,
+    required this.onOpenExplorer,
+    required this.onOpenCountry,
+  });
 
   final VoidCallback onOpenExplorer;
+  final ValueChanged<GeoEntityId> onOpenCountry;
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +49,8 @@ class AchievementCountriesCard extends StatelessWidget {
 
     final countries = store.countries;
     return OptionCard.builder(
+      embedded: true,
+      useSafeArea: false,
       contentBuilder: (context, constraints) {
         return [
           Padding(
@@ -63,6 +69,7 @@ class AchievementCountriesCard extends StatelessWidget {
                 else
                   _CountriesGrid(
                     countries: countries,
+                    onOpenCountry: onOpenCountry,
                     columnCount: _countryColumns(constraints),
                   ),
               ],
@@ -80,6 +87,8 @@ class _CountriesErrorCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard(
+      embedded: true,
+      useSafeArea: false,
       children: [
         Padding(
           padding: achievementCardPadding,
@@ -171,11 +180,16 @@ class AchievementCountriesHeader extends StatelessWidget {
 }
 
 class _CountriesGrid extends StatelessWidget {
-  const _CountriesGrid({required this.countries, required this.columnCount});
+  const _CountriesGrid({
+    required this.countries,
+    required this.columnCount,
+    required this.onOpenCountry,
+  });
 
   final int columnCount;
 
   final List<AchievementCountryStats> countries;
+  final ValueChanged<GeoEntityId> onOpenCountry;
 
   @override
   Widget build(BuildContext context) {
@@ -194,7 +208,10 @@ class _CountriesGrid extends StatelessWidget {
                   constraints: const BoxConstraints(
                     minHeight: _countryItemHeight,
                   ),
-                  child: _CountryFlagItem(country: country),
+                  child: _CountryFlagItem(
+                    country: country,
+                    onTap: () => onOpenCountry(country.entityId),
+                  ),
                 ),
               ),
             for (var i = rowCountries.length; i < columnCount; i++)
@@ -215,9 +232,10 @@ class _CountriesGrid extends StatelessWidget {
 }
 
 class _CountryFlagItem extends StatelessWidget {
-  const _CountryFlagItem({required this.country});
+  const _CountryFlagItem({required this.country, required this.onTap});
 
   final AchievementCountryStats country;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -229,15 +247,7 @@ class _CountryFlagItem extends StatelessWidget {
       type: MaterialType.transparency,
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: country.entity.hasChildren
-            ? () => navigatorPush(
-                context,
-                page: AchievementRegionListPage.childrenOf(
-                  title: countryName,
-                  parent: country.entityId,
-                ),
-              )
-            : null,
+        onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(
             vertical: _countryItemVerticalPadding,
@@ -309,6 +319,8 @@ class _CountriesSkeletonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard.builder(
+      embedded: true,
+      useSafeArea: false,
       contentBuilder: (context, constraints) {
         return [
           Padding(

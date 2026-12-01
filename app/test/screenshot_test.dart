@@ -109,6 +109,33 @@ void main() {
     return bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
   }
 
+  testWidgets(
+    'hemisphere export can hide its area and its logo independently',
+    (tester) async {
+      const caption = '飞行探索面积  26 km²';
+      await pumpApp(
+        tester,
+        ScreenshotPreviewPage(
+          map: testMap(),
+          logicalSize: const Size(640, 320),
+          globeAreaCaption: caption,
+        ),
+      );
+      await waitForLogo(tester);
+      expect(find.text(caption), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilterChip, '显示探索面积'));
+      await tester.pump();
+      expect(find.text(caption), findsNothing);
+      expect(logo, findsOneWidget);
+      await tester.tap(find.text('screenshot.logo_hidden'.tr()));
+      await tester.pumpAndSettle();
+      expect(logo, findsNothing);
+      await tester.tap(find.widgetWithText(FilterChip, '显示探索面积'));
+      await tester.pump();
+      expect(find.text(caption), findsOneWidget);
+    },
+  );
+
   testWidgets('preview, Photos and share export the same composition', (
     tester,
   ) async {

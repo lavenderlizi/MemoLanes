@@ -10,6 +10,8 @@
     "generating": "正在生成截图…",
     "content_options": "画面内容",
     "journey_info_option": "旅程信息",
+    "unlock_info_option": "解锁信息",
+    "include_unlock_info": "保留解锁信息",
     "logo_option": "水印",
     "include_journey_info": "保留旅程信息",
     "logo_unavailable": "水印加载失败，仍可保存图片",
@@ -269,6 +271,20 @@
     "notification_message": "记录意外停止，请重新启动应用。"
   },
   "achievement": {
+    "globe": {
+      "ground": "地表探索面积",
+      "flight": "飞行探索面积",
+      "more": "展开更多",
+      "less": "收起",
+      "toggle_tracks": "切换轨迹显示",
+      "retry_tracks": "重新加载轨迹",
+      "capture": "截取{}的双半球图",
+      "include_area": "显示探索面积",
+      "expand_ranking": "展开地区排名",
+      "collapse_ranking": "收起排名",
+      "visited": "已探索面积",
+      "total": "总面积"
+    },
     "title": "成就",
     "area_units": {
       "square_meters": "m²",
@@ -308,7 +324,7 @@
       "error": "无法加载地区数据。",
       "retry": "重试",
       "view_all": "查看全部",
-      "sort_area": "面积",
+      "sort_area": "探索面积",
       "sort_coverage": "解锁率"
     },
     "coming_soon_card": {

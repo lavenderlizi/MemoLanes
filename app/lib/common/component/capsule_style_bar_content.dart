@@ -6,6 +6,7 @@ import 'package:memolanes/common/component/liquid_glass_surface.dart';
 import 'package:memolanes/common/component/map_glass_back_button.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/constants/style_constants.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 enum CapsuleBarSurfaceStyle { solid, mapGlass }
 
@@ -31,6 +32,7 @@ class CapsuleBarContent extends StatelessWidget {
     this.onMoreTap,
     this.moreMenuContent,
     this.moreIcon,
+    this.trailing,
     this.foregroundColor,
     this.pillColor,
     this.subtitleFg,
@@ -48,6 +50,7 @@ class CapsuleBarContent extends StatelessWidget {
   /// If set, the more button is wrapped with [AppMenu] and shows this content on tap.
   final Widget? moreMenuContent;
   final Widget? moreIcon;
+  final Widget? trailing;
   final Color? foregroundColor;
   final Color? pillColor;
   final Color? subtitleFg;
@@ -172,7 +175,9 @@ class CapsuleBarContent extends StatelessWidget {
       height: CapsuleBarConstants.barContentHeight,
       child: Row(
         children: [
-          if (showBackButton)
+          if (showBackButton && surfaceStyle == CapsuleBarSurfaceStyle.mapGlass)
+            PointerInterceptor(child: buildBackButton(context))
+          else if (showBackButton)
             buildBackButton(context)
           else
             SizedBox(
@@ -184,7 +189,9 @@ class CapsuleBarContent extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(child: Center(child: _titlePill(context))),
             const SizedBox(width: 12),
-            if (moreMenuContent != null)
+            if (trailing != null)
+              PointerInterceptor(child: trailing!)
+            else if (moreMenuContent != null)
               AppMenu(
                 menuBuilder: (_) => moreMenuContent!,
                 position: AppMenuPosition.bottom,

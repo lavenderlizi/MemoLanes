@@ -11,6 +11,27 @@ class SharedMapController extends ChangeNotifier {
   BaseMapWebview? _record;
   AchievementRegionMapState? _explorer;
   bool recordActive = true;
+  bool _overviewActive = false;
+  bool get overviewActive => _overviewActive;
+  set overviewActive(bool active) {
+    if (active == _overviewActive) return;
+    _overviewActive = active;
+    _cameraOwner++;
+  }
+
+  MapView? overviewView;
+  bool fitOverviewGlobe = true;
+  bool groundVisible = true;
+  bool flightVisible = true;
+  int overviewRevision = 0;
+  api.MapRendererProxy? _achievementRenderer;
+  set achievementRenderer(api.MapRendererProxy? renderer) {
+    if (_disposed || _achievementRenderer == renderer) return;
+    _achievementRenderer = renderer;
+    notifyListeners();
+  }
+
+  bool overviewMoved = false;
   bool _explorerActive = false;
   int _cameraOwner = 0;
   api.MapRendererProxy? mainRenderer;
@@ -18,15 +39,22 @@ class SharedMapController extends ChangeNotifier {
   set explorerActive(bool active) {
     if (_explorerActive == active) return;
     _explorerActive = active;
+    _explorer = null;
     _cameraOwner++;
   }
 
   MapView? returnView;
   bool returnPending = false;
 
-  Future<MapView?> readHomeView() async => returnPending
-      ? returnView
-      : await mapKey.currentState?.getCurrentMapView();
+  Future<MapView?> readHomeView() async {
+    if (returnPending) return returnView;
+    final fallback = _record?.initialMapView;
+    return await mapKey.currentState?.getCurrentMapView().timeout(
+          const Duration(milliseconds: 500),
+          onTimeout: () => fallback,
+        ) ??
+        fallback;
+  }
 
   void publishRecord(BaseMapWebview map) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -56,8 +84,9 @@ class SharedMapController extends ChangeNotifier {
 }
 
 class SharedMapHost extends StatelessWidget {
-  const SharedMapHost({super.key, required this.controller});
+  const SharedMapHost({super.key, required this.controller, this.onRegionTap});
   final SharedMapController controller;
+  final ValueChanged<MapCoordinate>? onRegionTap;
 
   @override
   Widget build(BuildContext context) => SizedBox.expand(
@@ -68,25 +97,41 @@ class SharedMapHost extends StatelessWidget {
         final map = controller._record;
         if (map == null) return const SizedBox.expand();
         final explorer = controller.explorerActive;
+        final overview = controller.overviewActive;
+        final achievement = explorer || overview;
         final target = controller._explorer;
         return BaseMapWebview(
           key: controller.mapKey,
-          mapRendererProxy: explorer
-              ? controller.mainRenderer ?? map.mapRendererProxy
+          mapRendererProxy: achievement
+              ? controller._achievementRenderer ??
+                    controller.mainRenderer ??
+                    map.mapRendererProxy
               : map.mapRendererProxy,
           styleStore: map.styleStore,
           initialMapView: map.initialMapView,
-          flyToBounds: explorer ? target?.flyToBounds : map.flyToBounds,
-          flyToView: explorer ? target?.flyToView : map.flyToView,
-          returnMapView: !explorer && controller.returnPending
+          flyToBounds: achievement
+              ? (explorer ? target?.flyToBounds : null)
+              : map.flyToBounds,
+          flyToView: overview
+              ? controller.overviewView
+              : explorer
+              ? target?.flyToView
+              : map.flyToView,
+          frameGlobe: overview && controller.fitOverviewGlobe,
+          panBounds: explorer ? target?.panBounds : null,
+          returnMapView: !achievement && controller.returnPending
               ? controller.returnView
               : null,
           onMapReturnCompleted: () => controller.returnPending = false,
           boundsPadding: explorer ? target?.boundsPadding : map.boundsPadding,
           cameraOwner: controller._cameraOwner,
-          cameraRevision: explorer ? target?.cameraRevision ?? 0 : null,
+          cameraRevision: overview
+              ? controller.overviewRevision
+              : explorer
+              ? target?.cameraRevision ?? 0
+              : null,
           achievementRegionGeoJson: explorer ? target?.featureGeojson : null,
-          overlayPanel: explorer ? null : map.overlayPanel,
+          overlayPanel: achievement ? null : map.overlayPanel,
           trackingMode: controller.recordActive
               ? map.trackingMode
               : TrackingMode.off,
@@ -99,7 +144,9 @@ class SharedMapHost extends StatelessWidget {
                   if (controller.recordActive) map.onMapTap?.call();
                 }
               : null,
+          onCoordinateTap: explorer ? onRegionTap : null,
           onMapMoved: () {
+            if (controller.overviewActive) controller.overviewMoved = true;
             if (controller.recordActive) {
               controller.returnView = null;
               map.onMapMoved?.call();

@@ -5,6 +5,7 @@ import { checkPolarNavigation } from "./polar-navigation";
 import { checkPolarCanvas } from "./polar-canvas";
 import { checkPolarDisplay } from "./polar-display";
 import { checkMapAttribution } from "./map-attribution";
+import { checkAchievementGlobe } from "./achievement-globe";
 import {
   checkAchievementRevealPixels,
   checkAchievementResizeBeforeFit,
@@ -37,6 +38,7 @@ async function main() {
     }),
   );
   const tests = [
+    await checkAchievementGlobe(check),
     await checkAchievementResizeBeforeFit(check),
     await checkAchievementPolarResizeBeforeFit(check),
     ...(await checkAchievementRevealPixels(check)),

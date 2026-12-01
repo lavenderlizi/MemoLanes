@@ -19,6 +19,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 typedef MapView = ({double lng, double lat, double zoom});
+typedef MapCoordinate = ({double lng, double lat});
 typedef MapBounds = rust_utils.MapBounds;
 
 typedef BaseMapJavaScriptMessageHandler = void Function(String message);
@@ -47,6 +48,8 @@ class BaseMapWebview extends StatefulWidget {
   final GlobalKey<MapOverlayPanelState>? overlayPanel;
   final MapBounds? flyToBounds;
   final MapView? flyToView;
+  final bool frameGlobe;
+  final MapBounds? panBounds;
 
   /// Captured home camera for an atomic shared-map return, not an ordinary fit.
   final MapView? returnMapView;
@@ -65,6 +68,7 @@ class BaseMapWebview extends StatefulWidget {
   final bool isEditor;
   final void Function()? onMapMoved;
   final VoidCallback? onMapTap;
+  final ValueChanged<MapCoordinate>? onCoordinateTap;
   final void Function(MapView)? onRoughMapViewUpdate;
   final void Function(int)? onMapZoomChanged;
   final List<BaseMapJavaScriptChannel> extraJavaScriptChannels;
@@ -80,6 +84,8 @@ class BaseMapWebview extends StatefulWidget {
     this.overlayPanel,
     this.flyToBounds,
     this.flyToView,
+    this.frameGlobe = false,
+    this.panBounds,
     this.returnMapView,
     this.onMapReturnCompleted,
     this.cameraRevision,
@@ -89,6 +95,7 @@ class BaseMapWebview extends StatefulWidget {
     this.isEditor = false,
     this.onMapMoved,
     this.onMapTap,
+    this.onCoordinateTap,
     this.onRoughMapViewUpdate,
     this.onMapZoomChanged,
     this.extraJavaScriptChannels = const [],
@@ -114,7 +121,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   AppLayout? _mapLayout;
   // A document reload restores the drawing without refitting an acknowledged camera.
   int? _confirmedCameraRevision;
-  ({int owner, int revision, String? feature})? _requestedAchievementTarget;
+  ({int owner, int revision, String? feature, MapBounds? panBounds})?
+  _requestedAchievementTarget;
   int _mapDocument = 0;
   int _achievementCommandGeneration = 0;
   int _requestedCameraOwner = 0;
@@ -126,6 +134,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   int _mapTapLease = 0;
 
   bool get _usesExplicitCamera => widget.cameraRevision != null;
+  bool get _canObserveTaps =>
+      _readyForDisplay || (_readyForCommands && widget.onCoordinateTap != null);
 
   EdgeInsets get _boundsPadding =>
       widget.overlayPanel?.currentState?.mapFitPadding ??
@@ -166,7 +176,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   }
 
   /// Export only the map canvas, without Flutter controls or system chrome.
-  Future<({Uint8List png, Size logicalSize})> captureScreenshot() async {
+  Future<({Uint8List png, Size logicalSize})> captureScreenshot({
+    bool globePair = false,
+  }) async {
     final controller = _webViewController;
     if (controller == null || !_readyForDisplay) {
       throw StateError('Map is not ready for a screenshot');
@@ -178,9 +190,11 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     final logicalSize = box.size;
     final result = await controller
         .callAsyncJavaScript(
-          functionBody: 'return await window.captureMapScreenshot();',
+          functionBody: globePair
+              ? 'return await window.captureAchievementGlobe();'
+              : 'return await window.captureMapScreenshot();',
         )
-        .timeout(const Duration(seconds: 20));
+        .timeout(Duration(seconds: globePair ? 40 : 20));
     final value = result?.value;
     const prefix = 'data:image/png;base64,';
     if (result?.error != null ||
@@ -194,7 +208,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
     return (
       png: base64Decode(value.substring(prefix.length)),
-      logicalSize: logicalSize,
+      logicalSize: globePair
+          ? Size(logicalSize.shortestSide * 2, logicalSize.shortestSide)
+          : logicalSize,
     );
   }
 
@@ -289,6 +305,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       _normalCameraQueuedDuringReturn = true;
     }
     if (oldWidget.cameraOwner != widget.cameraOwner ||
+        oldWidget.onCoordinateTap != widget.onCoordinateTap ||
+        (widget.onCoordinateTap != null &&
+            oldWidget.cameraRevision != widget.cameraRevision) ||
         (oldWidget.onMapTap != null) != (widget.onMapTap != null)) {
       _mapTapLease++;
       unawaited(_syncMapTapListener());
@@ -308,6 +327,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     if (_usesExplicitCamera) {
       if (oldWidget.cameraOwner != widget.cameraOwner ||
           oldWidget.cameraRevision != widget.cameraRevision ||
+          oldWidget.panBounds != widget.panBounds ||
           oldWidget.achievementRegionGeoJson !=
               widget.achievementRegionGeoJson) {
         _scheduleMapSync();
@@ -328,10 +348,10 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   }
 
   Future<void> _syncMapTapListener() async {
-    if (!mounted || !_readyForDisplay) return;
+    if (!mounted || !_canObserveTaps) return;
     try {
       await runJavaScript(
-        'window.setMapTapEnabled?.($_mapDocument, $_mapTapLease, ${widget.onMapTap != null});',
+        'window.setMapTapEnabled?.($_mapDocument, $_mapTapLease, ${widget.onMapTap != null || widget.onCoordinateTap != null});',
       );
     } catch (error, stackTrace) {
       log.error(
@@ -468,6 +488,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
         owner: widget.cameraOwner,
         revision: revision,
         feature: widget.achievementRegionGeoJson,
+        panBounds: widget.panBounds,
       );
       if (target == _requestedAchievementTarget) return;
       _requestedAchievementTarget = target;
@@ -488,6 +509,14 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
         'generation': generation,
         'revision': revision,
         'featureGeoJson': target.feature,
+        if (target.panBounds case final limit?)
+          'panBounds': {
+            'west': limit.west,
+            'east': limit.east,
+            'south': limit.south,
+            'north': limit.north,
+          },
+        if (widget.frameGlobe) 'frameGlobe': true,
         'bounds': boundsParams,
         'padding': paddingParams,
         'view': viewParams,
@@ -655,16 +684,29 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
           jsObjectName: 'onMapTap',
           allowedOriginRules: {'*'},
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            if (!mounted || !_readyForDisplay || !isMainFrame) return;
+            if (!mounted || !_canObserveTaps || !isMainFrame) return;
             final onTap = widget.onMapTap;
+            final onCoordinateTap = widget.onCoordinateTap;
             final data = message?.data;
-            if (onTap == null || data is! String) return;
+            if (data is! String) return;
             try {
               final payload = jsonDecode(data);
               if (payload is Map &&
                   payload['document'] == _mapDocument &&
                   payload['lease'] == _mapTapLease) {
-                onTap();
+                onTap?.call();
+                final lng = payload['lng'];
+                final lat = payload['lat'];
+                if (lng is num &&
+                    lat is num &&
+                    lng.isFinite &&
+                    lat.isFinite &&
+                    lat.abs() <= 90) {
+                  onCoordinateTap?.call((
+                    lng: lng.toDouble(),
+                    lat: lat.toDouble(),
+                  ));
+                }
               }
             } on FormatException {
               // Unscoped messages cannot belong to the active observer.
@@ -696,6 +738,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
               return;
             }
             _setStateIfMounted(() => _readyForCommands = true);
+            unawaited(_syncMapTapListener());
             _scheduleMapAppearanceSync();
             if (_usesExplicitCamera || _awaitingReturn) {
               unawaited(_syncMapDataAndCamera());

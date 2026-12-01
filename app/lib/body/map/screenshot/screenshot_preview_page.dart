@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/achievement/shared/achievement_common.dart'
+    show RegionUnlockInfo;
 import 'package:memolanes/body/map/screenshot/screenshot_composition.dart';
 import 'package:memolanes/body/map/screenshot/screenshot_export.dart';
 import 'package:memolanes/common/app_layout.dart';
@@ -26,6 +28,8 @@ class ScreenshotPreviewPage extends StatefulWidget {
     required this.logicalSize,
     this.timeRange,
     this.journey,
+    this.globeAreaCaption,
+    this.regionUnlock,
     this.saveToGallery = saveScreenshotToGallery,
   });
 
@@ -33,6 +37,8 @@ class ScreenshotPreviewPage extends StatefulWidget {
   final Size logicalSize;
   final DateTimeRange? timeRange;
   final JourneyHeader? journey;
+  final String? globeAreaCaption;
+  final RegionUnlockInfo? regionUnlock;
   final Future<void> Function(Uint8List) saveToGallery;
 
   @override
@@ -195,6 +201,8 @@ class _ScreenshotPreviewPageState extends State<ScreenshotPreviewPage> {
                       logicalSize: widget.logicalSize,
                       timeRange: widget.timeRange,
                       journey: widget.journey,
+                      globeAreaCaption: widget.globeAreaCaption,
+                      regionUnlock: widget.regionUnlock,
                       includeInfo: _includeInfo,
                       logo: _logo,
                       logoPosition: _logoPosition,
@@ -211,27 +219,40 @@ class _ScreenshotPreviewPageState extends State<ScreenshotPreviewPage> {
 
   Widget _buildInfoOption() {
     final colors = context.appColors;
-    final isJourney = widget.journey != null;
+    final (icon, label, tooltip) = switch (widget) {
+      ScreenshotPreviewPage(regionUnlock: != null) => (
+        Icons.public_rounded,
+        'screenshot.unlock_info_option',
+        'screenshot.include_unlock_info',
+      ),
+      ScreenshotPreviewPage(globeAreaCaption: != null) => (
+        Icons.public_rounded,
+        'achievement.globe.include_area',
+        'achievement.globe.include_area',
+      ),
+      ScreenshotPreviewPage(journey: != null) => (
+        Icons.route_rounded,
+        'screenshot.journey_info_option',
+        'screenshot.include_journey_info',
+      ),
+      _ => (
+        Icons.date_range_rounded,
+        'screenshot.time_info_option',
+        'screenshot.include_time_info',
+      ),
+    };
     final foreground = _busy
         ? colors.subtleInkColor
         : _includeInfo
         ? colors.deepGreen
         : colors.mutedInkColor;
     return FilterChip(
-      avatar: Icon(
-        isJourney ? Icons.route_rounded : Icons.date_range_rounded,
-        size: 19,
-        color: foreground,
-      ),
+      avatar: Icon(icon, size: 19, color: foreground),
       label: Row(
         children: [
           Expanded(
             child: Text(
-              context.tr(
-                isJourney
-                    ? 'screenshot.journey_info_option'
-                    : 'screenshot.time_info_option',
-              ),
+              context.tr(label),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -265,11 +286,7 @@ class _ScreenshotPreviewPageState extends State<ScreenshotPreviewPage> {
       onSelected: _busy
           ? null
           : (value) => setState(() => _includeInfo = value),
-      tooltip: context.tr(
-        isJourney
-            ? 'screenshot.include_journey_info'
-            : 'screenshot.include_time_info',
-      ),
+      tooltip: context.tr(tooltip),
     );
   }
 
@@ -291,7 +308,10 @@ class _ScreenshotPreviewPageState extends State<ScreenshotPreviewPage> {
         children: [
           Divider(height: 1, color: colors.lineColor),
           const SizedBox(height: 12),
-          if (widget.journey != null || widget.timeRange != null) ...[
+          if (widget.journey != null ||
+              widget.regionUnlock != null ||
+              widget.timeRange != null ||
+              widget.globeAreaCaption != null) ...[
             Text(context.tr('screenshot.content_options'), style: captionStyle),
             const SizedBox(height: 10),
             SizedBox(height: optionHeight, child: _buildInfoOption()),
